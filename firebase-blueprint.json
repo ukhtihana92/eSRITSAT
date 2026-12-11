@@ -1,0 +1,483 @@
+{
+  "entities": {
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Public school-internal staff roster record (no PII or credentials).",
+      "type": "object",
+      "properties": {
+        "bil": { "type": "integer", "description": "Staff sequence number." },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "position": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN", "PK_PENTADBIRAN", "PK_HEM", "PK_KOKURIKULUM", "PENYELARAS_TAHFIZ", "KAUNSELOR", "GURU"]
+        },
+        "extraRoles": {
+          "type": "array",
+          "description": "Up to 10 additional school roles or portfolios assigned to the staff member."
+        },
+        "subject": { "type": "string", "maxLength": 120 },
+        "isGuruTahfiz": { "type": "boolean" },
+        "isGuruRelief": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Aktif", "Cuti Panjang", "Tidak Aktif"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bil", "name", "position", "role", "subject", "isGuruTahfiz", "isGuruRelief", "status", "updatedAt"]
+    },
+    "StaffPrivate": {
+      "title": "StaffPrivate",
+      "description": "Isolated staff PII record (email and phone) accessible only to admins or the matching verified owner.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "email", "phone", "updatedAt"]
+    },
+    "ErpmSheet": {
+      "title": "ErpmSheet",
+      "description": "Weekly e-RPM Google Sheet tracking record (M1-M44) for a teacher.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "teacherEmail": { "type": "string", "maxLength": 160 },
+        "unit": { "type": "string", "maxLength": 40 },
+        "fileName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "url": { "type": "string", "minLength": 8, "maxLength": 500 },
+        "weeklyStatus": {
+          "type": "string",
+          "enum": ["Lengkap Sebelum Minggu Baru", "Disemak & Disahkan", "Belum Kemaskini"]
+        },
+        "latestWeek": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "missingWeeks": { "type": "array", "description": "Up to 44 pending week labels (M1-M44)." },
+        "completedWeeks": { "type": "array", "description": "Up to 44 completed week codes (M1-M44)." },
+        "lastCheckedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "teacherName", "teacherEmail", "fileName", "url", "weeklyStatus", "latestWeek", "missingWeeks", "updatedAt"]
+    },
+    "HafazanClass": {
+      "title": "HafazanClass",
+      "description": "Monthly Quran memorization progress tracking per class tab (1IS-6IK).",
+      "type": "object",
+      "properties": {
+        "sheetTab": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "className": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "staffId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "teacherEmail": { "type": "string", "maxLength": 160 },
+        "teacherNames": { "type": "array", "description": "Up to 6 assigned Guru Quran names for this class." },
+        "teacherEmails": { "type": "array", "description": "Up to 6 assigned Guru Quran emails for this class." },
+        "juzukTarget": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "studentCount": { "type": "integer" },
+        "sampaitarget": { "type": "integer" },
+        "monthlyStatus": {
+          "type": "string",
+          "enum": ["Lengkap Kemaskini", "Belum Kemaskini"]
+        },
+        "latestMonth": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "lastSyncedAt": { "type": "string", "maxLength": 40 },
+        "parentReportMonth": { "type": "string", "maxLength": 40, "description": "Active reporting month for parent WhatsApp delivery tracking." },
+        "parentReportSentKeys": { "type": "array", "description": "Up to 60 normalized student keys whose parents were sent the monthly report (no phone numbers stored)." },
+        "parentReportSentCount": { "type": "integer", "description": "Count of parents notified for parentReportMonth (0-100)." },
+        "parentReportLastSentAt": { "type": "string", "maxLength": 40, "description": "Human-readable timestamp of the latest parent report dispatch." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sheetTab", "className", "staffId", "teacherName", "teacherEmail", "juzukTarget", "studentCount", "sampaitarget", "monthlyStatus", "latestMonth", "updatedAt"]
+    },
+    "StudentDiscipline": {
+      "title": "StudentDiscipline",
+      "description": "Student discipline incident logged by a teacher for HEM & counseling follow-up.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "time": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "className": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "incident": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "teacherAction": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "reportedBy": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "reportedByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "hemStatus": {
+          "type": "string",
+          "enum": [
+            "Baru Dikey-In • Rujukan PK HEM",
+            "Kes Berulang • Perhatian PK HEM",
+            "Dalam Perhatian PK HEM",
+            "Perlu Panggilan / Kaunseling",
+            "Rujukan Waris / Surat Amaran",
+            "Selesai Tindakan HEM"
+          ]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "time", "className", "studentName", "incident", "teacherAction", "reportedBy", "reportedByUid", "hemStatus", "createdAt", "updatedAt"]
+    },
+    "TeacherDiscipline": {
+      "title": "TeacherDiscipline",
+      "description": "Confidential administrative teacher discipline and compliance record.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "teacherName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "position": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "offenseType": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "weeksRef": { "type": "string", "maxLength": 160 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "actionTaken": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "recordedBy": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "recordedByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Dalam Tindakan", "Selesai"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "teacherName", "position", "offenseType", "weeksRef", "fileName", "actionTaken", "recordedBy", "recordedByUid", "status", "createdAt", "updatedAt"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Teacher leave application for Guru Besar & PK Pentadbiran approval and relief assignment.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "staffName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "position": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "leaveType": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "period": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "className": { "type": "string", "maxLength": 80 },
+        "daysCount": { "type": "integer", "description": "Number of leave days requested (default 1)." },
+        "staffEmail": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["Menunggu Kelulusan", "Diluluskan", "Ditolak"] },
+        "reliefAssigned": { "type": "string", "maxLength": 120 },
+        "requesterUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "staffName", "position", "leaveType", "date", "period", "className", "reason", "status", "reliefAssigned", "requesterUid", "createdAt", "updatedAt"]
+    },
+    "StaffLeaveQuota": {
+      "title": "StaffLeaveQuota",
+      "description": "Per-staff annual leave entitlement overrides configured by school administration (CRK, Cuti Tahunan, MC).",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "staffName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "staffEmail": { "type": "string", "maxLength": 160 },
+        "crkQuota": { "type": "integer" },
+        "annualQuota": { "type": "integer" },
+        "mcQuota": { "type": "integer" },
+        "ctrQuota": { "type": "integer", "description": "Special Cuti Tanpa Rekod (CTR) days granted by school management." },
+        "ctrReason": { "type": "string", "maxLength": 200, "description": "Occasion or reason for granting CTR." },
+        "customQuotas": { "type": "object", "description": "Map of customLeaveTypeId to integer day quota override for this staff member." },
+        "note": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "staffName", "staffEmail", "crkQuota", "annualQuota", "mcQuota", "note", "updatedAt"]
+    },
+    "CustomLeaveType": {
+      "title": "CustomLeaveType",
+      "description": "Admin-defined additional leave category/field available in leave applications and leave records.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "label": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "trackingMode": { "type": "string", "enum": ["quota", "count_only"] },
+        "defaultPengurusanQuota": { "type": "integer" },
+        "defaultGuruQuota": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "label", "trackingMode", "defaultPengurusanQuota", "defaultGuruQuota", "active", "updatedAt"]
+    },
+    "ReliefRecord": {
+      "title": "ReliefRecord",
+      "description": "Synchronized relief teacher assignment created when a leave request is approved.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "absentTeacher": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "period": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "className": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "reliefTeacher": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "leaveRef": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "leaveId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "absentTeacher", "period", "className", "reliefTeacher", "leaveRef", "leaveId", "createdByUid", "published", "createdAt"]
+    },
+    "SchoolMemo": {
+      "title": "SchoolMemo",
+      "description": "Official school announcement memo displayed on the dashboard.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "date": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "author": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "content": { "type": "string", "minLength": 2, "maxLength": 800 },
+        "published": { "type": "boolean" },
+        "createdByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "date", "author", "content", "published", "createdByUid", "createdAt"]
+    },
+    "AnnouncementBanner": {
+      "title": "AnnouncementBanner",
+      "description": "Management-configured scrolling announcement banner item displayed across the portal.",
+      "type": "object",
+      "properties": {
+        "message": { "type": "string", "minLength": 3, "maxLength": 260 },
+        "tag": { "type": "string", "enum": ["Pengumuman", "Segera", "Peringatan", "Program", "Takwim"] },
+        "priority": { "type": "string", "enum": ["normal", "penting", "segera"] },
+        "active": { "type": "boolean" },
+        "order": { "type": "integer", "description": "Display sequence order from 1 to 100." },
+        "expiresAt": { "type": "string", "maxLength": 20, "description": "Optional YYYY-MM-DD expiry date or empty string." },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "createdByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["message", "tag", "priority", "active", "order", "expiresAt", "authorName", "createdByUid", "updatedAt"]
+    },
+    "TakwimCountdown": {
+      "title": "TakwimCountdown",
+      "description": "Important academic/tahfiz calendar deadline countdown.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "targetDate": { "type": "string", "minLength": 8, "maxLength": 40 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "published": { "type": "boolean" },
+        "createdByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "targetDate", "location", "published", "createdByUid", "createdAt"]
+    },
+    "LeadershipCard": {
+      "title": "LeadershipCard",
+      "description": "Public school staff & leadership hero banner portrait, display name, and position.",
+      "type": "object",
+      "properties": {
+        "slotOrder": { "type": "integer", "description": "Position order 1 to 50 from left to right (Guru Besar & Penolong Kanan centered)." },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "roleTitle": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 350000 },
+        "frameStyle": { "type": "string", "enum": ["cutout", "framed"] },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slotOrder", "displayName", "roleTitle", "photoUrl", "frameStyle", "published", "updatedAt"]
+    },
+    "SchoolBranding": {
+      "title": "SchoolBranding",
+      "description": "Public school branding assets (school title, crest logo, optional real building photo).",
+      "type": "object",
+      "properties": {
+        "schoolName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "crestUrl": { "type": "string", "maxLength": 200000 },
+        "bannerBgUrl": { "type": "string", "maxLength": 350000 },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolName", "crestUrl", "bannerBgUrl", "published", "updatedAt"]
+    },
+    "KokurikulumUnit": {
+      "title": "KokurikulumUnit",
+      "description": "SRITSAT co-curricular unit (Badan Beruniform, Kelab & Persatuan, Sukan & Permainan) with advisor, schedule, member count, and meeting progress.",
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["Badan Beruniform", "Kelab & Persatuan", "Sukan & Permainan"]
+        },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "advisorStaffId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "advisorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "meetingSchedule": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "memberCount": { "type": "integer" },
+        "meetingsDone": { "type": "integer" },
+        "meetingsTarget": { "type": "integer" },
+        "sheetUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["Aktif", "Tangguh"] },
+        "published": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "category",
+        "name",
+        "advisorStaffId",
+        "advisorName",
+        "meetingSchedule",
+        "memberCount",
+        "meetingsDone",
+        "meetingsTarget",
+        "sheetUrl",
+        "status",
+        "published",
+        "updatedAt"
+      ]
+    },
+    "KokurikulumMeeting": {
+      "title": "KokurikulumMeeting",
+      "description": "Weekly co-curricular session attendance and activity log submitted by advisor teachers and verified by PKKO.",
+      "type": "object",
+      "properties": {
+        "unitId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "unitName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": {
+          "type": "string",
+          "enum": ["Badan Beruniform", "Kelab & Persatuan", "Sukan & Permainan"]
+        },
+        "meetingNo": { "type": "integer" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "presentCount": { "type": "integer" },
+        "totalMembers": { "type": "integer" },
+        "activitySummary": { "type": "string", "minLength": 3, "maxLength": 600 },
+        "reportedBy": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "reportedByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["Menunggu Semakan", "Disahkan PKKO"]
+        },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "unitId",
+        "unitName",
+        "category",
+        "meetingNo",
+        "date",
+        "presentCount",
+        "totalMembers",
+        "activitySummary",
+        "reportedBy",
+        "reportedByUid",
+        "verificationStatus",
+        "published",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KokurikulumAchievement": {
+      "title": "KokurikulumAchievement",
+      "description": "Student and team co-curricular competition achievement record across school, district, state, national, and international levels.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "eventName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "unitName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": {
+          "type": "string",
+          "enum": ["Badan Beruniform", "Kelab & Persatuan", "Sukan & Permainan"]
+        },
+        "level": {
+          "type": "string",
+          "enum": ["Sekolah", "Daerah", "Negeri", "Kebangsaan", "Antarabangsa"]
+        },
+        "award": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "participants": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "advisorName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "recordedByUid": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "date",
+        "eventName",
+        "unitName",
+        "category",
+        "level",
+        "award",
+        "participants",
+        "advisorName",
+        "recordedByUid",
+        "published",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/staffProfiles/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Non-PII staff roster directory for SRITSAT 2027."
+    },
+    "/staffPrivate/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffPrivate" },
+      "description": "Isolated staff PII (email and phone) restricted to admins and matching verified owner."
+    },
+    "/erpmSheets/{sheetId}": {
+      "schema": { "$ref": "#/entities/ErpmSheet" },
+      "description": "Weekly e-RPM Google Sheets compliance tracking."
+    },
+    "/hafazanClasses/{classId}": {
+      "schema": { "$ref": "#/entities/HafazanClass" },
+      "description": "Monthly Quran memorization tracking for classes 1IS through 6IR."
+    },
+    "/studentDiscipline/{recordId}": {
+      "schema": { "$ref": "#/entities/StudentDiscipline" },
+      "description": "Student discipline incident records for HEM and counseling."
+    },
+    "/teacherDiscipline/{recordId}": {
+      "schema": { "$ref": "#/entities/TeacherDiscipline" },
+      "description": "Confidential teacher compliance and discipline records (admin only)."
+    },
+    "/leaveRequests/{leaveId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Teacher leave requests and approval status."
+    },
+    "/leaveQuotas/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffLeaveQuota" },
+      "description": "Admin-configurable annual leave quotas per teacher (CRK, Cuti Tahunan, MC, CTR, and custom leave types)."
+    },
+    "/customLeaveTypes/{typeId}": {
+      "schema": { "$ref": "#/entities/CustomLeaveType" },
+      "description": "Admin-managed custom leave fields/types dynamically available across leave forms and records."
+    },
+    "/reliefs/{reliefId}": {
+      "schema": { "$ref": "#/entities/ReliefRecord" },
+      "description": "Relief teacher schedules linked from approved leave requests."
+    },
+    "/memos/{memoId}": {
+      "schema": { "$ref": "#/entities/SchoolMemo" },
+      "description": "Official school memos."
+    },
+    "/announcementBanners/{bannerId}": {
+      "schema": { "$ref": "#/entities/AnnouncementBanner" },
+      "description": "Management-controlled moving announcement banner items visible across all portal views."
+    },
+    "/countdowns/{countdownId}": {
+      "schema": { "$ref": "#/entities/TakwimCountdown" },
+      "description": "Academic and tahfiz countdown milestones."
+    },
+    "/leadershipCards/{slotId}": {
+      "schema": { "$ref": "#/entities/LeadershipCard" },
+      "description": "School leadership portraits, names, and positions shown on the portal hero banner."
+    },
+    "/schoolBranding/{brandingId}": {
+      "schema": { "$ref": "#/entities/SchoolBranding" },
+      "description": "School crest logo and optional custom hero building background image."
+    },
+    "/kokurikulumUnits/{unitId}": {
+      "schema": { "$ref": "#/entities/KokurikulumUnit" },
+      "description": "SRITSAT 2027 co-curricular units (Badan Beruniform, Kelab & Persatuan, Sukan & Permainan)."
+    },
+    "/kokurikulumMeetings/{meetingId}": {
+      "schema": { "$ref": "#/entities/KokurikulumMeeting" },
+      "description": "Weekly co-curricular session attendance and activity reports."
+    },
+    "/kokurikulumAchievements/{achievementId}": {
+      "schema": { "$ref": "#/entities/KokurikulumAchievement" },
+      "description": "Co-curricular competition awards and student achievements."
+    }
+  }
+}

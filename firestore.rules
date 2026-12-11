@@ -1,0 +1,984 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: HARDENED GLOBAL PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Verified email-based role helpers (zero DB reads -> safe in allow list)
+    function isBootstrappedAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'ukhtihana92@gmail.com' ||
+        request.auth.token.email == 'motoex5ku@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin();
+    }
+
+    function isTahfizCoordinator() {
+      return isVerified() && request.auth.token.email == 'fatin.msarif@gmail.com';
+    }
+
+    function isHemOrCounselor() {
+      return isVerified() && request.auth.token.email == 'kaunselor@sritsat.edu.my';
+    }
+
+    function isKokoCoordinator() {
+      return isVerified() && request.auth.token.email == 'hizzudin5649@gmail.com';
+    }
+
+    function isManagement() {
+      return isAdmin() || isTahfizCoordinator() || isKokoCoordinator() || isHemOrCounselor();
+    }
+
+    function isOptionalString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isRequiredString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (PILLAR 2: ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidExtraRolesList(roles) {
+      return roles is list &&
+        roles.size() <= 10 &&
+        (roles.size() == 0 || (roles[0] is string && roles[0].size() >= 2 && roles[0].size() <= 60));
+    }
+
+    function isValidStaffProfile(data) {
+      return data.keys().hasAll([
+        'bil', 'name', 'position', 'role', 'subject',
+        'isGuruTahfiz', 'isGuruRelief', 'status', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'bil', 'name', 'position', 'role', 'extraRoles', 'subject',
+        'isGuruTahfiz', 'isGuruRelief', 'status', 'updatedAt'
+      ]) &&
+      data.bil is int && data.bil >= 1 && data.bil <= 1000 &&
+      isRequiredString(data.name, 2, 120) &&
+      isRequiredString(data.position, 2, 80) &&
+      data.role in ['ADMIN', 'PK_PENTADBIRAN', 'PK_HEM', 'PK_KOKURIKULUM', 'PENYELARAS_TAHFIZ', 'KAUNSELOR', 'GURU'] &&
+      (!('extraRoles' in data) || isValidExtraRolesList(data.extraRoles)) &&
+      isOptionalString(data.subject, 120) &&
+      data.isGuruTahfiz is bool &&
+      data.isGuruRelief is bool &&
+      data.status in ['Aktif', 'Cuti Panjang', 'Tidak Aktif'] &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidStaffPrivate(data) {
+      return data.keys().hasAll(['staffId', 'email', 'phone', 'updatedAt']) &&
+      data.keys().hasOnly(['staffId', 'email', 'phone', 'updatedAt']) &&
+      isValidId(data.staffId) &&
+      isOptionalString(data.email, 160) &&
+      isOptionalString(data.phone, 32) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidWeeksList(weeks) {
+      return weeks is list &&
+        weeks.size() <= 44 &&
+        (weeks.size() == 0 || (weeks[0] is string && weeks[0].size() >= 1 && weeks[0].size() <= 40));
+    }
+
+    function isValidErpmSheet(data) {
+      return data.keys().hasAll([
+        'staffId', 'teacherName', 'teacherEmail', 'fileName', 'url',
+        'weeklyStatus', 'latestWeek', 'missingWeeks', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'staffId', 'teacherName', 'teacherEmail', 'unit', 'fileName', 'url',
+        'weeklyStatus', 'latestWeek', 'missingWeeks', 'completedWeeks', 'lastCheckedAt', 'updatedAt'
+      ]) &&
+      isValidId(data.staffId) &&
+      isRequiredString(data.teacherName, 2, 120) &&
+      isOptionalString(data.teacherEmail, 160) &&
+      (!('unit' in data) || isOptionalString(data.unit, 40)) &&
+      isRequiredString(data.fileName, 2, 160) &&
+      isRequiredString(data.url, 8, 500) &&
+      data.weeklyStatus in ['Lengkap Sebelum Minggu Baru', 'Disemak & Disahkan', 'Belum Kemaskini'] &&
+      isRequiredString(data.latestWeek, 2, 40) &&
+      isValidWeeksList(data.missingWeeks) &&
+      (!('completedWeeks' in data) || isValidWeeksList(data.completedWeeks)) &&
+      (!('lastCheckedAt' in data) || isOptionalString(data.lastCheckedAt, 40)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidHafazanTeacherNames(names) {
+      return names is list &&
+        names.size() <= 6 &&
+        (names.size() == 0 || (names[0] is string && names[0].size() >= 2 && names[0].size() <= 120));
+    }
+
+    function isValidHafazanTeacherEmails(emails) {
+      return emails is list &&
+        emails.size() <= 6 &&
+        (emails.size() == 0 || (emails[0] is string && emails[0].size() <= 160));
+    }
+
+    function isValidParentReportSentKeys(keys) {
+      return keys is list &&
+        keys.size() <= 60 &&
+        (keys.size() == 0 || (keys[0] is string && keys[0].size() >= 1 && keys[0].size() <= 80));
+    }
+
+    function isValidHafazanClass(data) {
+      return data.keys().hasAll([
+        'sheetTab', 'className', 'staffId', 'teacherName', 'teacherEmail',
+        'juzukTarget', 'studentCount', 'sampaitarget', 'monthlyStatus',
+        'latestMonth', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'sheetTab', 'className', 'staffId', 'teacherName', 'teacherEmail',
+        'teacherNames', 'teacherEmails', 'juzukTarget', 'studentCount', 'sampaitarget',
+        'monthlyStatus', 'latestMonth', 'lastSyncedAt',
+        'parentReportMonth', 'parentReportSentKeys', 'parentReportSentCount', 'parentReportLastSentAt',
+        'updatedAt'
+      ]) &&
+      isRequiredString(data.sheetTab, 2, 16) &&
+      isRequiredString(data.className, 2, 60) &&
+      isValidId(data.staffId) &&
+      isRequiredString(data.teacherName, 2, 240) &&
+      isOptionalString(data.teacherEmail, 160) &&
+      (!('teacherNames' in data) || isValidHafazanTeacherNames(data.teacherNames)) &&
+      (!('teacherEmails' in data) || isValidHafazanTeacherEmails(data.teacherEmails)) &&
+      isRequiredString(data.juzukTarget, 2, 60) &&
+      data.studentCount is int && data.studentCount >= 0 && data.studentCount <= 100 &&
+      data.sampaitarget is int && data.sampaitarget >= 0 && data.sampaitarget <= data.studentCount &&
+      data.monthlyStatus in ['Lengkap Kemaskini', 'Belum Kemaskini'] &&
+      isRequiredString(data.latestMonth, 3, 40) &&
+      (!('lastSyncedAt' in data) || isOptionalString(data.lastSyncedAt, 40)) &&
+      (!('parentReportMonth' in data) || isOptionalString(data.parentReportMonth, 40)) &&
+      (!('parentReportSentKeys' in data) || isValidParentReportSentKeys(data.parentReportSentKeys)) &&
+      (!('parentReportSentCount' in data) || (data.parentReportSentCount is int && data.parentReportSentCount >= 0 && data.parentReportSentCount <= 100)) &&
+      (!('parentReportLastSentAt' in data) || isOptionalString(data.parentReportLastSentAt, 40)) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidStudentDiscipline(data) {
+      return data.keys().hasAll([
+        'date', 'time', 'className', 'studentName', 'incident',
+        'teacherAction', 'reportedBy', 'reportedByUid', 'hemStatus',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'date', 'time', 'className', 'studentName', 'incident',
+        'teacherAction', 'reportedBy', 'reportedByUid', 'hemStatus',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isRequiredString(data.date, 8, 20) &&
+      isRequiredString(data.time, 2, 24) &&
+      isRequiredString(data.className, 2, 60) &&
+      isRequiredString(data.studentName, 2, 120) &&
+      isRequiredString(data.incident, 3, 600) &&
+      isRequiredString(data.teacherAction, 2, 600) &&
+      isRequiredString(data.reportedBy, 2, 120) &&
+      isValidId(data.reportedByUid) &&
+      data.hemStatus in [
+        'Baru Dikey-In • Rujukan PK HEM',
+        'Kes Berulang • Perhatian PK HEM',
+        'Dalam Perhatian PK HEM',
+        'Perlu Panggilan / Kaunseling',
+        'Rujukan Waris / Surat Amaran',
+        'Selesai Tindakan HEM'
+      ] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherDiscipline(data) {
+      return data.keys().hasAll([
+        'date', 'teacherName', 'position', 'offenseType', 'weeksRef',
+        'fileName', 'actionTaken', 'recordedBy', 'recordedByUid',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'date', 'teacherName', 'position', 'offenseType', 'weeksRef',
+        'fileName', 'actionTaken', 'recordedBy', 'recordedByUid',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isRequiredString(data.date, 8, 20) &&
+      isRequiredString(data.teacherName, 2, 120) &&
+      isRequiredString(data.position, 2, 80) &&
+      isRequiredString(data.offenseType, 2, 140) &&
+      isOptionalString(data.weeksRef, 160) &&
+      isOptionalString(data.fileName, 200) &&
+      isRequiredString(data.actionTaken, 2, 600) &&
+      isRequiredString(data.recordedBy, 2, 120) &&
+      isValidId(data.recordedByUid) &&
+      data.status in ['Dalam Tindakan', 'Selesai'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLeaveRequest(data) {
+      return data.keys().hasAll([
+        'staffId', 'staffName', 'position', 'leaveType', 'date',
+        'period', 'className', 'reason', 'status', 'reliefAssigned',
+        'requesterUid', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'staffId', 'staffName', 'position', 'leaveType', 'date',
+        'period', 'className', 'daysCount', 'staffEmail', 'reason', 'status', 'reliefAssigned',
+        'requesterUid', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.staffId) &&
+      isRequiredString(data.staffName, 2, 120) &&
+      isRequiredString(data.position, 2, 80) &&
+      isRequiredString(data.leaveType, 2, 80) &&
+      isRequiredString(data.date, 8, 20) &&
+      isRequiredString(data.period, 2, 100) &&
+      isOptionalString(data.className, 80) &&
+      (!('daysCount' in data) || (data.daysCount is int && data.daysCount >= 1 && data.daysCount <= 365)) &&
+      (!('staffEmail' in data) || isOptionalString(data.staffEmail, 160)) &&
+      isRequiredString(data.reason, 2, 400) &&
+      data.status in ['Menunggu Kelulusan', 'Diluluskan', 'Ditolak'] &&
+      isOptionalString(data.reliefAssigned, 120) &&
+      isValidId(data.requesterUid) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidLeaveQuota(data) {
+      return data.keys().hasAll([
+        'staffId', 'staffName', 'staffEmail', 'crkQuota', 'annualQuota', 'mcQuota', 'note', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'staffId', 'staffName', 'staffEmail', 'crkQuota', 'annualQuota', 'mcQuota', 'ctrQuota', 'ctrReason', 'customQuotas', 'note', 'updatedAt'
+      ]) &&
+      isValidId(data.staffId) &&
+      isRequiredString(data.staffName, 2, 120) &&
+      isOptionalString(data.staffEmail, 160) &&
+      data.crkQuota is int && data.crkQuota >= 0 && data.crkQuota <= 60 &&
+      data.annualQuota is int && data.annualQuota >= 0 && data.annualQuota <= 60 &&
+      data.mcQuota is int && data.mcQuota >= 0 && data.mcQuota <= 60 &&
+      (!('ctrQuota' in data) || (data.ctrQuota is int && data.ctrQuota >= 0 && data.ctrQuota <= 60)) &&
+      (!('ctrReason' in data) || isOptionalString(data.ctrReason, 200)) &&
+      (!('customQuotas' in data) || (data.customQuotas is map && data.customQuotas.size() <= 20)) &&
+      isOptionalString(data.note, 200) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCustomLeaveType(data) {
+      return data.keys().hasAll([
+        'code', 'label', 'trackingMode', 'defaultPengurusanQuota', 'defaultGuruQuota', 'active', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'code', 'label', 'trackingMode', 'defaultPengurusanQuota', 'defaultGuruQuota', 'active', 'updatedAt'
+      ]) &&
+      isRequiredString(data.code, 2, 24) &&
+      isRequiredString(data.label, 2, 80) &&
+      data.trackingMode in ['quota', 'count_only'] &&
+      data.defaultPengurusanQuota is int && data.defaultPengurusanQuota >= 0 && data.defaultPengurusanQuota <= 365 &&
+      data.defaultGuruQuota is int && data.defaultGuruQuota >= 0 && data.defaultGuruQuota <= 365 &&
+      data.active is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidReliefRecord(data) {
+      return data.keys().hasAll([
+        'date', 'absentTeacher', 'period', 'className', 'reliefTeacher',
+        'leaveRef', 'leaveId', 'createdByUid', 'published', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'date', 'absentTeacher', 'period', 'className', 'reliefTeacher',
+        'leaveRef', 'leaveId', 'createdByUid', 'published', 'createdAt'
+      ]) &&
+      isRequiredString(data.date, 8, 20) &&
+      isRequiredString(data.absentTeacher, 2, 120) &&
+      isRequiredString(data.period, 2, 100) &&
+      isRequiredString(data.className, 2, 80) &&
+      isRequiredString(data.reliefTeacher, 2, 120) &&
+      isRequiredString(data.leaveRef, 2, 80) &&
+      isValidId(data.leaveId) &&
+      isValidId(data.createdByUid) &&
+      data.published is bool &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidSchoolMemo(data) {
+      return data.keys().hasAll([
+        'title', 'category', 'date', 'author', 'content',
+        'published', 'createdByUid', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'category', 'date', 'author', 'content',
+        'published', 'createdByUid', 'createdAt'
+      ]) &&
+      isRequiredString(data.title, 2, 160) &&
+      isRequiredString(data.category, 2, 40) &&
+      isRequiredString(data.date, 2, 40) &&
+      isRequiredString(data.author, 2, 120) &&
+      isRequiredString(data.content, 2, 800) &&
+      data.published is bool &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidAnnouncementBanner(data) {
+      return data.keys().hasAll([
+        'message', 'tag', 'priority', 'active', 'order', 'expiresAt',
+        'authorName', 'createdByUid', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'message', 'tag', 'priority', 'active', 'order', 'expiresAt',
+        'authorName', 'createdByUid', 'updatedAt'
+      ]) &&
+      isRequiredString(data.message, 3, 260) &&
+      data.tag in ['Pengumuman', 'Segera', 'Peringatan', 'Program', 'Takwim'] &&
+      data.priority in ['normal', 'penting', 'segera'] &&
+      data.active is bool &&
+      data.order is int && data.order >= 1 && data.order <= 100 &&
+      isOptionalString(data.expiresAt, 20) &&
+      isRequiredString(data.authorName, 2, 120) &&
+      isValidId(data.createdByUid) &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTakwimCountdown(data) {
+      return data.keys().hasAll([
+        'title', 'targetDate', 'location', 'published', 'createdByUid', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'targetDate', 'location', 'published', 'createdByUid', 'createdAt'
+      ]) &&
+      isRequiredString(data.title, 2, 160) &&
+      isRequiredString(data.targetDate, 8, 40) &&
+      isRequiredString(data.location, 2, 120) &&
+      data.published is bool &&
+      isValidId(data.createdByUid) &&
+      data.createdAt is timestamp;
+    }
+
+    function isSafeImageUrl(val, maxLen) {
+      return val is string &&
+        val.size() <= maxLen &&
+        (val == '' || val.matches('^(https://|data:image/(png|jpeg|jpg|webp);base64,).*$'));
+    }
+
+    function isValidLeadershipCard(data) {
+      return data.keys().hasAll([
+        'slotOrder', 'displayName', 'roleTitle', 'photoUrl', 'frameStyle', 'published', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'slotOrder', 'displayName', 'roleTitle', 'photoUrl', 'frameStyle', 'published', 'updatedAt'
+      ]) &&
+      data.slotOrder is int && data.slotOrder >= 1 && data.slotOrder <= 50 &&
+      isRequiredString(data.displayName, 2, 100) &&
+      isRequiredString(data.roleTitle, 2, 80) &&
+      isSafeImageUrl(data.photoUrl, 350000) &&
+      data.frameStyle in ['cutout', 'framed'] &&
+      data.published is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSchoolBranding(data) {
+      return data.keys().hasAll([
+        'schoolName', 'crestUrl', 'bannerBgUrl', 'published', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'schoolName', 'crestUrl', 'bannerBgUrl', 'published', 'updatedAt'
+      ]) &&
+      isRequiredString(data.schoolName, 2, 140) &&
+      isSafeImageUrl(data.crestUrl, 200000) &&
+      isSafeImageUrl(data.bannerBgUrl, 350000) &&
+      data.published is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isSafeOptionalHttpsUrl(val, maxLen) {
+      return val is string &&
+        val.size() <= maxLen &&
+        (val == '' || val.matches('^https://.*$'));
+    }
+
+    function isValidKokurikulumUnit(data) {
+      return data.keys().hasAll([
+        'category', 'name', 'advisorStaffId', 'advisorName', 'meetingSchedule',
+        'memberCount', 'meetingsDone', 'meetingsTarget', 'sheetUrl', 'status',
+        'published', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'category', 'name', 'advisorStaffId', 'advisorName', 'meetingSchedule',
+        'memberCount', 'meetingsDone', 'meetingsTarget', 'sheetUrl', 'status',
+        'published', 'updatedAt'
+      ]) &&
+      data.category in ['Badan Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'] &&
+      isRequiredString(data.name, 2, 100) &&
+      isValidId(data.advisorStaffId) &&
+      isRequiredString(data.advisorName, 2, 120) &&
+      isRequiredString(data.meetingSchedule, 2, 100) &&
+      data.memberCount is int && data.memberCount >= 0 && data.memberCount <= 250 &&
+      data.meetingsDone is int && data.meetingsDone >= 0 && data.meetingsDone <= 30 &&
+      data.meetingsTarget is int && data.meetingsTarget >= 1 && data.meetingsTarget <= 30 &&
+      isSafeOptionalHttpsUrl(data.sheetUrl, 500) &&
+      data.status in ['Aktif', 'Tangguh'] &&
+      data.published is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidKokurikulumMeeting(data) {
+      return data.keys().hasAll([
+        'unitId', 'unitName', 'category', 'meetingNo', 'date',
+        'presentCount', 'totalMembers', 'activitySummary', 'reportedBy',
+        'reportedByUid', 'verificationStatus', 'published', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'unitId', 'unitName', 'category', 'meetingNo', 'date',
+        'presentCount', 'totalMembers', 'activitySummary', 'reportedBy',
+        'reportedByUid', 'verificationStatus', 'published', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.unitId) &&
+      isRequiredString(data.unitName, 2, 100) &&
+      data.category in ['Badan Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'] &&
+      data.meetingNo is int && data.meetingNo >= 1 && data.meetingNo <= 30 &&
+      isRequiredString(data.date, 8, 20) &&
+      data.totalMembers is int && data.totalMembers >= 1 && data.totalMembers <= 250 &&
+      data.presentCount is int && data.presentCount >= 0 && data.presentCount <= data.totalMembers &&
+      isRequiredString(data.activitySummary, 3, 600) &&
+      isRequiredString(data.reportedBy, 2, 120) &&
+      isValidId(data.reportedByUid) &&
+      data.verificationStatus in ['Menunggu Semakan', 'Disahkan PKKO'] &&
+      data.published is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidKokurikulumAchievement(data) {
+      return data.keys().hasAll([
+        'date', 'eventName', 'unitName', 'category', 'level',
+        'award', 'participants', 'advisorName', 'recordedByUid',
+        'published', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'date', 'eventName', 'unitName', 'category', 'level',
+        'award', 'participants', 'advisorName', 'recordedByUid',
+        'published', 'createdAt', 'updatedAt'
+      ]) &&
+      isRequiredString(data.date, 8, 20) &&
+      isRequiredString(data.eventName, 2, 160) &&
+      isRequiredString(data.unitName, 2, 100) &&
+      data.category in ['Badan Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'] &&
+      data.level in ['Sekolah', 'Daerah', 'Negeri', 'Kebangsaan', 'Antarabangsa'] &&
+      isRequiredString(data.award, 2, 100) &&
+      isRequiredString(data.participants, 2, 300) &&
+      isRequiredString(data.advisorName, 2, 120) &&
+      isValidId(data.recordedByUid) &&
+      data.published is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION RULES
+    // =========================================================================
+
+    // 1. Public School-Internal Staff Roster (No PII)
+    match /staffProfiles/{staffId} {
+      allow get: if isVerified() && isValidId(staffId) && (
+        isAdmin() || existing().status == 'Aktif'
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().status == 'Aktif'
+      );
+      allow create: if isAdmin() && isValidId(staffId) &&
+        isValidStaffProfile(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(staffId) &&
+        isValidStaffProfile(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'bil', 'name', 'position', 'role', 'extraRoles', 'subject', 'isGuruTahfiz', 'isGuruRelief', 'status', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(staffId);
+    }
+
+    // 2. Isolated Staff PII (Email & Phone) — Strict Owner or Admin Only
+    match /staffPrivate/{staffId} {
+      allow get: if isVerified() && isValidId(staffId) && (
+        isAdmin() || existing().email == request.auth.token.email
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().email == request.auth.token.email
+      );
+      allow create: if isAdmin() && isValidId(staffId) &&
+        isValidStaffPrivate(incoming()) &&
+        incoming().staffId == staffId &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(staffId) &&
+        isValidStaffPrivate(incoming()) &&
+        incoming().staffId == existing().staffId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(staffId);
+    }
+
+    // 3. Weekly e-RPM Sheets
+    match /erpmSheets/{sheetId} {
+      allow get: if isVerified() && isValidId(sheetId) && (
+        isAdmin() || existing().teacherEmail == request.auth.token.email
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().teacherEmail == request.auth.token.email
+      );
+      allow create: if isAdmin() && isValidId(sheetId) &&
+        isValidErpmSheet(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(sheetId) &&
+        isValidErpmSheet(incoming()) &&
+        incoming().staffId == existing().staffId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'unit', 'missingWeeks', 'completedWeeks', 'weeklyStatus', 'latestWeek', 'fileName', 'url', 'teacherName', 'teacherEmail', 'lastCheckedAt', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(sheetId);
+    }
+
+    // 4. Monthly Hafazan Classes (1IS - 6IK)
+    match /hafazanClasses/{classId} {
+      allow get: if isVerified() && isValidId(classId) && (
+        isAdmin() ||
+        isTahfizCoordinator() ||
+        existing().teacherEmail == request.auth.token.email ||
+        ('teacherEmails' in existing() && request.auth.token.email in existing().teacherEmails)
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        isTahfizCoordinator() ||
+        existing().teacherEmail == request.auth.token.email ||
+        ('teacherEmails' in existing() && request.auth.token.email in existing().teacherEmails)
+      );
+      allow create: if (isAdmin() || isTahfizCoordinator()) && isValidId(classId) &&
+        isValidHafazanClass(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(classId) &&
+        isValidHafazanClass(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().sheetTab == existing().sheetTab &&
+        (
+          isAdmin() ||
+          (
+            isTahfizCoordinator() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'staffId', 'teacherName', 'teacherEmail', 'teacherNames', 'teacherEmails',
+              'studentCount', 'juzukTarget', 'monthlyStatus', 'sampaitarget', 'latestMonth',
+              'lastSyncedAt', 'parentReportMonth', 'parentReportSentKeys',
+              'parentReportSentCount', 'parentReportLastSentAt', 'updatedAt'
+            ])
+          ) ||
+          (
+            (
+              existing().teacherEmail == request.auth.token.email ||
+              ('teacherEmails' in existing() && request.auth.token.email in existing().teacherEmails)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'monthlyStatus', 'sampaitarget',
+              'parentReportMonth', 'parentReportSentKeys',
+              'parentReportSentCount', 'parentReportLastSentAt',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(classId);
+    }
+
+    // 5. Student Discipline (HEM)
+    match /studentDiscipline/{recordId} {
+      allow get: if isVerified() && isValidId(recordId) && (
+        isAdmin() || isHemOrCounselor() || existing().reportedByUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || isHemOrCounselor() || existing().reportedByUid == request.auth.uid
+      );
+      allow create: if isVerified() && isValidId(recordId) &&
+        isValidStudentDiscipline(incoming()) &&
+        incoming().reportedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          incoming().hemStatus in [
+            'Baru Dikey-In • Rujukan PK HEM',
+            'Kes Berulang • Perhatian PK HEM'
+          ]
+        );
+      allow update: if isVerified() && isValidId(recordId) &&
+        isValidStudentDiscipline(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().reportedByUid == existing().reportedByUid &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isHemOrCounselor() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'time', 'className', 'studentName', 'incident', 'teacherAction', 'hemStatus', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().reportedByUid == request.auth.uid &&
+            existing().hemStatus in [
+              'Baru Dikey-In • Rujukan PK HEM',
+              'Kes Berulang • Perhatian PK HEM'
+            ] &&
+            incoming().hemStatus == existing().hemStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'date', 'time', 'className', 'studentName', 'incident', 'teacherAction', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // 6. Teacher Discipline (Confidential Admin-Only)
+    match /teacherDiscipline/{recordId} {
+      allow get: if isAdmin() && isValidId(recordId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(recordId) &&
+        isValidTeacherDiscipline(incoming()) &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(recordId) &&
+        isValidTeacherDiscipline(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().recordedByUid == existing().recordedByUid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'teacherName', 'position', 'status', 'actionTaken', 'weeksRef', 'fileName', 'offenseType', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    // 7. Teacher Leave Requests
+    match /leaveRequests/{leaveId} {
+      allow get: if isVerified() && isValidId(leaveId) && (
+        isAdmin() || existing().requesterUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().requesterUid == request.auth.uid
+      );
+      allow create: if isVerified() && isValidId(leaveId) &&
+        isValidLeaveRequest(incoming()) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'Menunggu Kelulusan' &&
+        incoming().reliefAssigned == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(leaveId) &&
+        isValidLeaveRequest(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().staffId == existing().staffId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().requesterUid == request.auth.uid &&
+            existing().status == 'Menunggu Kelulusan' &&
+            incoming().status == 'Menunggu Kelulusan' &&
+            incoming().reliefAssigned == existing().reliefAssigned &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'leaveType', 'date', 'period', 'daysCount', 'reason', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(leaveId);
+    }
+
+    // 7b. Staff Annual Leave Quotas (Admin manages all; teachers read their own quota only)
+    match /leaveQuotas/{staffId} {
+      allow get: if isVerified() && isValidId(staffId) && (
+        isAdmin() || existing().staffEmail == request.auth.token.email
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().staffEmail == request.auth.token.email
+      );
+      allow create: if isAdmin() && isValidId(staffId) &&
+        isValidLeaveQuota(incoming()) &&
+        incoming().staffId == staffId &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(staffId) &&
+        isValidLeaveQuota(incoming()) &&
+        incoming().staffId == existing().staffId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'staffName', 'staffEmail', 'crkQuota', 'annualQuota', 'mcQuota', 'ctrQuota', 'ctrReason', 'customQuotas', 'note', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(staffId);
+    }
+
+    // 7c. Admin-Defined Custom Leave Types / Fields
+    match /customLeaveTypes/{typeId} {
+      allow get: if isVerified() && isValidId(typeId) && (
+        isAdmin() || existing().active == true
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().active == true
+      );
+      allow create: if isAdmin() && isValidId(typeId) &&
+        isValidCustomLeaveType(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(typeId) &&
+        isValidCustomLeaveType(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'label', 'trackingMode', 'defaultPengurusanQuota', 'defaultGuruQuota', 'active', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(typeId);
+    }
+
+    // 8. Synchronized Relief Records
+    match /reliefs/{reliefId} {
+      allow get: if isVerified() && isValidId(reliefId) && (
+        isAdmin() || existing().published == true
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().published == true
+      );
+      allow create: if isAdmin() && isValidId(reliefId) &&
+        isValidReliefRecord(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (
+          incoming().leaveId == 'MANUAL' ||
+          existsAfter(/databases/$(database)/documents/leaveRequests/$(incoming().leaveId))
+        );
+      allow update: if isAdmin() && isValidId(reliefId) &&
+        isValidReliefRecord(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'reliefTeacher', 'period', 'className', 'leaveRef', 'published'
+        ]);
+      allow delete: if isAdmin() && isValidId(reliefId);
+    }
+
+    // 9. Official School Memos
+    match /memos/{memoId} {
+      allow get: if isVerified() && isValidId(memoId) && (
+        isAdmin() || existing().published == true
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().published == true
+      );
+      allow create: if isAdmin() && isValidId(memoId) &&
+        isValidSchoolMemo(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(memoId) &&
+        isValidSchoolMemo(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'content', 'published']);
+      allow delete: if isAdmin() && isValidId(memoId);
+    }
+
+    // 9b. Management Moving Announcement Banners
+    match /announcementBanners/{bannerId} {
+      allow get: if isVerified() && isValidId(bannerId) && (
+        isManagement() || existing().active == true
+      );
+      allow list: if isVerified() && (
+        isManagement() || existing().active == true
+      );
+      allow create: if isManagement() && isValidId(bannerId) &&
+        isValidAnnouncementBanner(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isManagement() && isValidId(bannerId) &&
+        isValidAnnouncementBanner(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'message', 'tag', 'priority', 'active', 'order', 'expiresAt', 'authorName', 'updatedAt'
+        ]);
+      allow delete: if isManagement() && isValidId(bannerId);
+    }
+
+    // 10. Takwim Countdowns
+    match /countdowns/{countdownId} {
+      allow get: if isVerified() && isValidId(countdownId) && (
+        isAdmin() || existing().published == true
+      );
+      allow list: if isVerified() && (
+        isAdmin() || existing().published == true
+      );
+      allow create: if isAdmin() && isValidId(countdownId) &&
+        isValidTakwimCountdown(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(countdownId) &&
+        isValidTakwimCountdown(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'targetDate', 'location', 'published']);
+      allow delete: if isAdmin() && isValidId(countdownId);
+    }
+
+    // 11. Public School Leadership Hero Lineup (No PII)
+    match /leadershipCards/{slotId} {
+      allow get: if isValidId(slotId) && (
+        existing().published == true || isAdmin()
+      );
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isAdmin() && isValidId(slotId) &&
+        isValidLeadershipCard(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(slotId) &&
+        isValidLeadershipCard(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'slotOrder', 'displayName', 'roleTitle', 'photoUrl', 'frameStyle', 'published', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(slotId);
+    }
+
+    // 12. Public School Branding Assets (Crest & Building Banner, No PII)
+    match /schoolBranding/{brandingId} {
+      allow get: if isValidId(brandingId) && (
+        existing().published == true || isAdmin()
+      );
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isAdmin() && isValidId(brandingId) &&
+        isValidSchoolBranding(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(brandingId) &&
+        isValidSchoolBranding(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'schoolName', 'crestUrl', 'bannerBgUrl', 'published', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(brandingId);
+    }
+
+    // 13. Kokurikulum Units (No PII; Admin & PKKO manage, verified teachers read published units)
+    match /kokurikulumUnits/{unitId} {
+      allow get: if isVerified() && isValidId(unitId) && (
+        isAdmin() || isKokoCoordinator() || existing().published == true
+      );
+      allow list: if isVerified() && (
+        isAdmin() || isKokoCoordinator() || existing().published == true
+      );
+      allow create: if (isAdmin() || isKokoCoordinator()) && isValidId(unitId) &&
+        isValidKokurikulumUnit(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || isKokoCoordinator()) && isValidId(unitId) &&
+        isValidKokurikulumUnit(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'name', 'advisorStaffId', 'advisorName', 'meetingSchedule',
+          'memberCount', 'meetingsDone', 'meetingsTarget', 'sheetUrl', 'status',
+          'published', 'updatedAt'
+        ]);
+      allow delete: if (isAdmin() || isKokoCoordinator()) && isValidId(unitId);
+    }
+
+    // 14. Kokurikulum Weekly Meetings & Attendance Reports
+    match /kokurikulumMeetings/{meetingId} {
+      allow get: if isVerified() && isValidId(meetingId) && (
+        isAdmin() || isKokoCoordinator() ||
+        existing().reportedByUid == request.auth.uid ||
+        existing().published == true
+      );
+      allow list: if isVerified() && (
+        isAdmin() || isKokoCoordinator() ||
+        existing().reportedByUid == request.auth.uid ||
+        existing().published == true
+      );
+      allow create: if isVerified() && isValidId(meetingId) &&
+        isValidKokurikulumMeeting(incoming()) &&
+        incoming().reportedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/kokurikulumUnits/$(incoming().unitId)) &&
+        (
+          isAdmin() || isKokoCoordinator() ||
+          incoming().verificationStatus == 'Menunggu Semakan'
+        );
+      allow update: if isVerified() && isValidId(meetingId) &&
+        isValidKokurikulumMeeting(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().reportedByUid == existing().reportedByUid &&
+        incoming().unitId == existing().unitId &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (isAdmin() || isKokoCoordinator()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'unitName', 'category', 'meetingNo', 'date', 'presentCount',
+              'totalMembers', 'activitySummary', 'verificationStatus', 'published', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().reportedByUid == request.auth.uid &&
+            existing().verificationStatus == 'Menunggu Semakan' &&
+            incoming().verificationStatus == 'Menunggu Semakan' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'meetingNo', 'date', 'presentCount', 'totalMembers', 'activitySummary', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if (isAdmin() || isKokoCoordinator()) && isValidId(meetingId);
+    }
+
+    // 15. Kokurikulum Competition Achievements & Awards
+    match /kokurikulumAchievements/{achievementId} {
+      allow get: if isVerified() && isValidId(achievementId) && (
+        isAdmin() || isKokoCoordinator() ||
+        existing().recordedByUid == request.auth.uid ||
+        existing().published == true
+      );
+      allow list: if isVerified() && (
+        isAdmin() || isKokoCoordinator() ||
+        existing().recordedByUid == request.auth.uid ||
+        existing().published == true
+      );
+      allow create: if isVerified() && isValidId(achievementId) &&
+        isValidKokurikulumAchievement(incoming()) &&
+        incoming().recordedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if (isAdmin() || isKokoCoordinator()) && isValidId(achievementId) &&
+        isValidKokurikulumAchievement(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().recordedByUid == existing().recordedByUid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'eventName', 'unitName', 'category', 'level',
+          'award', 'participants', 'advisorName', 'published', 'updatedAt'
+        ]);
+      allow delete: if (isAdmin() || isKokoCoordinator()) && isValidId(achievementId);
+    }
+  }
+}

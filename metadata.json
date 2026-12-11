@@ -1,0 +1,6 @@
+{
+  "name": "e-SRITSAT",
+  "description": "Sistem Pengurusan Sekolah Rendah Islam Tahfiz Sains & Teknologi — Pemantauan e-RPM, Rekod Hafazan Bulanan, Cuti & Relief, serta Pengurusan HEM & Disiplin secara langsung di awan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2881 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { initializeApp, getApps } from 'firebase/app';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDocs,
+  setDoc,
+  addDoc,
+  updateDoc,
+  onSnapshot,
+  query,
+  orderBy
+} from 'firebase/firestore';
+import {
+  LayoutDashboard,
+  Building2,
+  BookOpen,
+  Users,
+  LogOut,
+  Menu,
+  X,
+  Plus,
+  CheckCircle2,
+  AlertCircle,
+  ChevronRight,
+  Sparkles,
+  ArrowRightLeft,
+  ExternalLink,
+  FileSpreadsheet,
+  UserCog,
+  Megaphone,
+  Timer,
+  AlertTriangle,
+  MessageCircle,
+  CalendarClock,
+  ShieldAlert,
+  BellRing,
+  FileText,
+  KeyRound,
+  HeartHandshake,
+  Clock,
+  Wifi
+} from 'lucide-react';
+
+// ============================================================================
+// KONFIGURASI FIREBASE / CLOUD FIRESTORE (LIVE FEED)
+// Gantikan nilai di bawah dengan konfigurasi projek Firebase anda atau
+// tetapkan pemboleh ubah persekitaran VITE_FIREBASE_*
+// ============================================================================
+const firebaseConfig = {
+  apiKey: import.meta?.env?.VITE_FIREBASE_API_KEY || 'YOUR_API_KEY',
+  authDomain: import.meta?.env?.VITE_FIREBASE_AUTH_DOMAIN || 'YOUR_PROJECT.firebaseapp.com',
+  projectId: import.meta?.env?.VITE_FIREBASE_PROJECT_ID || 'YOUR_PROJECT_ID',
+  storageBucket: import.meta?.env?.VITE_FIREBASE_STORAGE_BUCKET || 'YOUR_PROJECT.appspot.com',
+  messagingSenderId: import.meta?.env?.VITE_FIREBASE_MESSAGING_SENDER_ID || 'YOUR_SENDER_ID',
+  appId: import.meta?.env?.VITE_FIREBASE_APP_ID || 'YOUR_APP_ID'
+};
+
+const isFirebaseConfigured =
+  Boolean(firebaseConfig.apiKey) &&
+  firebaseConfig.apiKey !== 'YOUR_API_KEY' &&
+  Boolean(firebaseConfig.projectId) &&
+  firebaseConfig.projectId !== 'YOUR_PROJECT_ID';
+
+let db = null;
+if (isFirebaseConfigured) {
+  const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+  db = getFirestore(app);
+}
+
+// ============================================================================
+// KONFIGURASI SISTEM LUARAN & GOOGLE SHEETS RASMI SRITSAT
+// ============================================================================
+const RELIEF_SYSTEM_URL =
+  'https://sistem-jadual-relief-guru-325903287932.asia-southeast1.run.app/';
+
+const ERPM_MASTER_DASHBOARD = {
+  title: 'Copy of DASHBOARD ERPM SRITSAT 2026',
+  url: 'https://docs.google.com/spreadsheets/d/1w4QRai-Wo4uqFASkPirAGIetcSCC02Wd5QQwVinU1vk/edit'
+};
+
+const HAFAZAN_MASTER_SHEET = {
+  title: 'REKOD HAFAZAN BULANAN SRITSAT 2027',
+  url: 'https://docs.google.com/spreadsheets/d/14Qss1R19wP-wEySZ0yXTcxEjG2rsahBRaMbhz4bvIPg/edit?usp=drive_link'
+};
+
+// ============================================================================
+// HELPER WHATSAPP (FORMAT NOMBOR MALAYSIA 60... & AYAT AMARAN AUTOMATIK)
+// ============================================================================
+export function formatWhatsAppPhone(rawPhone) {
+  if (!rawPhone || typeof rawPhone !== 'string') return '';
+  const digitsOnly = rawPhone.replace(/\D/g, '');
+  if (!digitsOnly) return '';
+  if (digitsOnly.startsWith('60')) return digitsOnly;
+  if (digitsOnly.startsWith('0')) return `60${digitsOnly.slice(1)}`;
+  return `60${digitsOnly}`;
+}
+
+export function buildErpmWhatsAppUrl({ teacherName, phone, missingWeeks = [], weekLabel, fileName }) {
+  const cleanPhone = formatWhatsAppPhone(phone);
+  const weeksText =
+    Array.isArray(missingWeeks) && missingWeeks.length > 0
+      ? missingWeeks.join(', ')
+      : weekLabel || 'Minggu Semasa';
+  const fileText = fileName ? ` (Fail: ${fileName})` : '';
+
+  const defaultMessage = `Assalamualaikum ${teacherName}, sila siapkan e-RPM bagi ${weeksText}${fileText} dengan segera sebelum minggu persekolahan baharu bermula. Terima kasih.`;
+  const encodedText = encodeURIComponent(defaultMessage);
+
+  return cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encodedText}`
+    : `https://wa.me/?text=${encodedText}`;
+}
+
+export function buildHafazanWhatsAppUrl({ teacherName, phone, className, monthLabel }) {
+  const cleanPhone = formatWhatsAppPhone(phone);
+  const defaultMessage = `Assalamualaikum ${teacherName}, sila lengkapkan Rekod Hafazan Bulanan (${monthLabel || 'Bulan Semasa'}) bagi kelas ${className} dalam Google Sheets REKOD HAFAZAN BULANAN SRITSAT 2027. Terima kasih.`;
+  const encodedText = encodeURIComponent(defaultMessage);
+
+  return cleanPhone
+    ? `https://wa.me/${cleanPhone}?text=${encodedText}`
+    : `https://wa.me/?text=${encodedText}`;
+}
+
+// ============================================================================
+// SENARAI RASMI GURU & STAF SRITSAT 2027
+// ============================================================================
+const INITIAL_STAFF_2027 = [
+  { id: 'STF001', bil: 1, name: 'MUHAMAD HAFIZ BIN AHMAD', position: 'GURU BESAR', icNo: '840101025955', email: 'motoex5ku@gmail.com', password: 'Hafiz001', phone: '0 19-505 3228', role: 'ADMIN', subject: 'Kepimpinan & Tahfiz', isGuruTahfiz: true, isGuruRelief: true, status: 'Aktif' },
+  { id: 'STF002', bil: 2, name: 'NURUL FARHANA BINTI KHAIRUZAMAN', position: 'PK PENTADBIRAN', icNo: '920910065172', email: 'Ukhtihana92@gmail.com', password: 'Far002', phone: '011-59843420', role: 'PK_PENTADBIRAN', subject: 'Bahasa Inggeris & Kualiti e-RPM', isGuruTahfiz: false, isGuruRelief: true, status: 'Aktif' },
+  { id: 'STF003', bil: 3, name: 'MUHAMMAD AMIRUL FAIZ BIN ABU BAKAR', position: 'PK HEM & PK KO', icNo: '950329025879', email: '', password: '', phone: '', role: 'PK_HEM', subject: 'HEM & Kokurikulum', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF004', bil: 4, name: 'FATIN NASIRAH BINTI ND SARIF', position: 'PK TAHFIZ & DINIAH', icNo: '910818075600', email: 'fatin.msarif@gmail.com', password: 'Fatin004', phone: '0 19-990 7233', role: 'PENYELARAS_TAHFIZ', subject: 'Tahfiz & Diniah', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF005', bil: 5, name: 'MUHAMMAD HIZZUDIN BIN SUHAIMI', position: 'GURU DINIAH', icNo: '970207075649', email: 'hizzudin5649@gmail.com', password: 'Hizzu005', phone: '0 11-6092 4630', role: 'GURU', subject: 'Diniah', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF006', bil: 6, name: 'MD NOOR HAZIM BIN AB HAMID', position: 'GURU AKADEMIK', icNo: '891227145071', email: 'mdnoorhazim@gmail.com', password: 'Mdnoor006', phone: '0 12-276 3885', role: 'GURU', subject: 'Akademik & Tahfiz', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF007', bil: 7, name: 'MOHD EDRUS BIN ABU BAKAR', position: 'GURU DINIAH', icNo: '890526025075', email: 'mohdedrus769@gmail.com', password: 'Edrus007', phone: '0 11-5634 8845', role: 'GURU', subject: 'Diniah & Tahfiz 1IS', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF008', bil: 8, name: 'MOHD FAKHRUL HAKIMI BIN HAMIDI', position: 'GURU DINIAH', icNo: '970725025297', email: 'mhakimi.fakhrul@gmail.com', password: 'Fakhrul008', phone: '0 19-411 5664', role: 'GURU', subject: 'Diniah & Tahfiz', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF009', bil: 9, name: 'MUHAMMAD ALHAKIM BIN AHMAD', position: 'GURU DINIAH', icNo: '931106075453', email: 'hakimahmad5453@gmail.com', password: 'Hakim009', phone: '0 11-3361 8308', role: 'GURU', subject: 'Diniah & Hafazan', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF010', bil: 10, name: 'MUHAMMAD DANIEL BIN BADRUL', position: 'GURU DINIAH', icNo: '950729025915', email: 'danielbadrul17@gmail.com', password: 'Daniel010', phone: '0 18-474 9637', role: 'GURU', subject: 'Diniah & Relief', isGuruTahfiz: false, isGuruRelief: true, status: 'Aktif' },
+  { id: 'STF011', bil: 11, name: 'MUHAMMAD HAZIM BIN HASSHIM', position: 'GURU AKADEMIK', icNo: '930801075143', email: 'hazymhz@gmail.com', password: 'Hazim011', phone: '0 19-400 1893', role: 'GURU', subject: 'Akademik, Talaqqi & Relief', isGuruTahfiz: true, isGuruRelief: true, status: 'Aktif' },
+  { id: 'STF012', bil: 12, name: 'MUHAMMAD JAILANI SHOLEHIN BIN ISA', position: 'GURU TAHFIZ', icNo: '890702075259', email: 'jailanisolihin2@gmail.com', password: 'Jai012', phone: '0 17-538 6788', role: 'GURU', subject: 'Tahfiz Al-Quran (2IS)', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF013', bil: 13, name: 'ZAID BIN ANUAR', position: 'GURU TAHFIZ', icNo: '900623-07-5329', email: 'zaidanuar052123@gmail.com', password: 'Zaid013', phone: '0 10-869 5631', role: 'GURU', subject: 'Tahfiz Al-Quran', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF014', bil: 14, name: 'FARIHAN NOOR BINTI MD REJAB', position: 'GURU AKADEMIK', icNo: '850919125708', email: 'farihannoor199@gmail.com', password: 'Farihan014', phone: '0 11-2643 8708', role: 'GURU', subject: 'Akademik', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF015', bil: 15, name: 'NOOR SHARIZIE BINTI RIDHUAN', position: 'GURU DINIAH', icNo: '870515035288', email: 'noorsharizie87@gmail.com', password: 'Azie015', phone: '0 18-325 6183', role: 'GURU', subject: 'Diniah', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF016', bil: 16, name: 'NOR HAFIZAH BINTI HUSIN', position: 'GURU DINIAH', icNo: '870218035126', email: 'pzah.7th@gmail.com', password: 'Hafizah016', phone: '0 19-977 8709', role: 'GURU', subject: 'Diniah', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF017', bil: 17, name: 'NOR SHAHIDA BINTI TAIB', position: 'GURU AKADEMIK', icNo: '820627105660', email: 'shahida2729@gmail.com', password: 'Shahida017', phone: '0 11-3226 2280', role: 'GURU', subject: 'Akademik', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF018', bil: 18, name: "NOR'AIN BINTI CHE RAMLI", position: 'GURU AKADEMIK', icNo: '820306025096', email: 'noraincheramli1212@gmail.com', password: 'Ain018', phone: '0 12-579 3756', role: 'GURU', subject: 'Akademik', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF019', bil: 19, name: "NUR QURRATUL 'AINI BINTI RUSLAN", position: 'GURU AKADEMIK', icNo: '010530070102', email: 'qurratulaini600@gmail.com', password: 'Aini019', phone: '0 18-468 8562', role: 'GURU', subject: 'Akademik & Tahfiz', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF020', bil: 20, name: 'NUR SHUHADA BINTI RUSLAN', position: 'GURU AKADEMIK', icNo: '960902075756', email: 'shuhadaruslan@gmail.com', password: 'Shuhada020', phone: '0 11-3941 2612', role: 'GURU', subject: 'Akademik', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF021', bil: 21, name: 'HAZIRAH BINTI ZAKARIA TALIB', position: 'GURU AKADEMIK', icNo: '901212-08-5674', email: 'hazirahzakariatalib12@gmail.com', password: 'Hazirah021', phone: '0 13-474 8184', role: 'GURU', subject: 'Akademik & Tahfiz', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF022', bil: 22, name: 'WAN HANAN BINTI WAN HASSAN', position: 'GURU DINIAH', icNo: '911017775038', email: 'whanan7777@gmail.com', password: 'Hanan022', phone: '0 18-206 4003', role: 'GURU', subject: 'Diniah', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF023', bil: 23, name: 'UMMI YASMEEN BINTI MOHAMAD', position: 'GURU DINIAH', icNo: '991220075128', email: 'yasmeenummi@gmail.com', password: 'Yasmeen023', phone: '0 13-258 4510', role: 'GURU', subject: 'Diniah & Tahfiz 1IR', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF024', bil: 24, name: 'YUSNIMASITA BINTI ABD HAMID', position: 'GURU AKADEMIK', icNo: '840320075354', email: 'irisa2003@gmail.com', password: 'Yusni024', phone: '0 13-492 7827', role: 'GURU', subject: 'Akademik', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF025', bil: 25, name: 'NURLIANA SYAFIQAH BT KYAIRUN NAIIM', position: 'GURU AKADEMIK', icNo: '010321-07-0560', email: 'pqaliana01@gmail.com', password: 'Liana025', phone: '0 11-5979 7088', role: 'GURU', subject: 'Akademik', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF026', bil: 26, name: 'NUR INSYIRAH IZZATI BT INSA', position: 'GURU AKADEMIK', icNo: '980523-09-5042', email: 'ninsyirahinsa@gmail.com', password: 'Insyirah026', phone: '0 11-3710 5586', role: 'GURU', subject: 'Akademik & Tahfiz 1IK', isGuruTahfiz: true, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF027', bil: 27, name: 'AZRINA BINTI AB RAHMAN', position: 'GURU AKADEMIK', icNo: '820430-10-5106', email: 'azmiazwan@gmail.com', password: 'Azrina027', phone: '0 11-1107 3660', role: 'GURU', subject: 'Akademik', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' },
+  { id: 'STF028', bil: 28, name: 'KAUNSELOR SEKOLAH SRITSAT', position: 'GURU KAUNSELING & HEM', icNo: '', email: 'kaunselor@sritsat.edu.my', password: 'Kaunselor028', phone: '0 19-440 2828', role: 'KAUNSELOR', subject: 'Bimbingan & Kaunseling HEM', isGuruTahfiz: false, isGuruRelief: false, status: 'Aktif' }
+];
+
+const INITIAL_ERPM_SHEETS = [
+  { id: 'SHEET_01', staffId: 'STF001', teacherName: 'MUHAMAD HAFIZ BIN AHMAD', phone: '0 19-505 3228', fileName: 'ERPM_SRITSAT_2027_HAFIZ', url: 'https://docs.google.com/spreadsheets/d/1EvDI98yINubZc9l6jUGktxE9iXb2HY5oKycEIB9zFtQ/edit', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_02', staffId: 'STF002', teacherName: 'NURUL FARHANA BINTI KHAIRUZAMAN', phone: '011-59843420', fileName: 'ERPM_SRITSAT_2027_TEACHER FARHANA', url: 'https://docs.google.com/spreadsheets/d/1JJBfBXnTZ9QADypRhq0dN4u428IezThCwZ5Lo7aZOzk/edit?usp=drivesdk', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_04', staffId: 'STF004', teacherName: 'FATIN NASIRAH BINTI ND SARIF', phone: '0 19-990 7233', fileName: 'ERPM_SRITSAT_2027_FATIN NASIRAH', url: 'https://docs.google.com/spreadsheets/d/1Uu-Ec7wMKigSpLS5hHmZLYJ6TrALwyX0L4YzyO5FVF0/edit', weeklyStatus: 'Belum Kemaskini', latestWeek: 'Minggu 39', missingWeeks: ['Minggu 38', 'Minggu 39'] },
+  { id: 'SHEET_06', staffId: 'STF006', teacherName: 'MD NOOR HAZIM BIN AB HAMID', phone: '0 12-276 3885', fileName: 'TEMPLATE ERPM_SRITSAT_2027_MDNOOR', url: 'https://docs.google.com/spreadsheets/d/1Fxnigh1SiAgsdcbJMGIBWL47IjfYYFeJFEW-U3wgDjA/edit?usp=drivesdk', weeklyStatus: 'Belum Kemaskini', latestWeek: 'Minggu 39', missingWeeks: ['Minggu 37', 'Minggu 38', 'Minggu 39'] },
+  { id: 'SHEET_07', staffId: 'STF007', teacherName: 'MOHD EDRUS BIN ABU BAKAR', phone: '0 11-5634 8845', fileName: 'ERPM_SRITSAT_2027_EDRUS', url: 'https://docs.google.com/spreadsheets/d/1SrWdSqw8yYoFsK4dez6FEBPBh6eqkJa51_HPaiwAZmA/edit', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_08', staffId: 'STF008', teacherName: 'MOHD FAKHRUL HAKIMI BIN HAMIDI', phone: '0 19-411 5664', fileName: 'ERPM_SRITSAT_2027_FAKHRUL HAKIMI', url: 'https://docs.google.com/spreadsheets/d/1vaD9itJ-tA_tGXxtdsDzpmPbeHSpf-pAG7YLKQVUW7s/edit', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_09', staffId: 'STF009', teacherName: 'MUHAMMAD ALHAKIM BIN AHMAD', phone: '0 11-3361 8308', fileName: 'ERPM_SRITSAT_2027_HAKIM', url: 'https://docs.google.com/spreadsheets/d/1r7VuNxFs0KxO01P8QwHwURglSUh1Li2z1mPb7ldiuh0/edit?usp=drivesdk', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_10', staffId: 'STF010', teacherName: 'MUHAMMAD DANIEL BIN BADRUL', phone: '0 18-474 9637', fileName: 'ERPM_SRITSAT_2027_DANIEL', url: 'https://docs.google.com/spreadsheets/d/1Xfap5S8xMYt6zXVJnsL3BhLEW4-LuJzWgibMkAJxl9k/edit', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_11', staffId: 'STF011', teacherName: 'MUHAMMAD HAZIM BIN HASSHIM', phone: '0 19-400 1893', fileName: 'ERPM_SRITSAT_2027_HAZIM', url: 'https://docs.google.com/spreadsheets/d/1uFV3-5de_O94qlTbGXCXVjk8XLENetTceu1-KhDozA4/edit?usp=drivesdk', weeklyStatus: 'Belum Kemaskini', latestWeek: 'Minggu 39', missingWeeks: ['Minggu 39'] },
+  { id: 'SHEET_19', staffId: 'STF019', teacherName: "NUR QURRATUL 'AINI BINTI RUSLAN", phone: '0 18-468 8562', fileName: "ERPM_SRITSAT_2027_QURRATUL'AINI", url: 'https://docs.google.com/spreadsheets/d/16BMzr3PAehuUlXWVtZbuFUZZQeCIPVnCDyMj1gZ5kb0/edit', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_20', staffId: 'STF020', teacherName: 'NUR SHUHADA BINTI RUSLAN', phone: '0 11-3941 2612', fileName: 'ERPM_SRITSAT_2027_SHUHADA', url: 'https://docs.google.com/spreadsheets/d/1kGxNY3w053tRFtQQwcYeq1ZAQXm2IsLLoBprkihqq84/edit?usp=drivesdk', weeklyStatus: 'Belum Kemaskini', latestWeek: 'Minggu 39', missingWeeks: ['Minggu 38', 'Minggu 39'] },
+  { id: 'SHEET_21', staffId: 'STF021', teacherName: 'HAZIRAH BINTI ZAKARIA TALIB', phone: '0 13-474 8184', fileName: 'ERPM_SRITSAT_2027_HAZIRAH', url: 'https://docs.google.com/spreadsheets/d/1blBMivxBZr0wx-BaRZKecw-r5aGivxJkJnZHOsa_awA/edit?usp=drivesdk', weeklyStatus: 'Lengkap Sebelum Minggu Baru', latestWeek: 'Minggu 39', missingWeeks: [] },
+  { id: 'SHEET_27', staffId: 'STF027', teacherName: 'AZRINA BINTI AB RAHMAN', phone: '0 11-1107 3660', fileName: 'ERPM_SRITSAT_2027_AZRINA', url: 'https://docs.google.com/spreadsheets/d/1j6P97B1fbs4ZLpMM7QPFTRDd0wKF511FBuuk8cJsohQ/edit', weeklyStatus: 'Belum Kemaskini', latestWeek: 'Minggu 39', missingWeeks: ['Minggu 36', 'Minggu 37', 'Minggu 38', 'Minggu 39'] }
+];
+
+const INITIAL_HAFAZAN_CLASSES = [
+  { id: 'HFZ_1IS', sheetTab: '1IS', className: '1 IBNU SINA', staffId: 'STF007', teacherName: 'MOHD EDRUS BIN ABU BAKAR', juzukTarget: 'Juzuk 30', studentCount: 24, sampaitarget: 14, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_1IK', sheetTab: '1IK', className: '1 IBNU KHALDUN', staffId: 'STF026', teacherName: 'NUR INSYIRAH IZZATI BT INSA', juzukTarget: 'Juzuk 30', studentCount: 21, sampaitarget: 12, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_1IR', sheetTab: '1IR', className: '1 IBNU RUSHD', staffId: 'STF023', teacherName: 'UMMI YASMEEN BINTI MOHAMAD', juzukTarget: 'Juzuk 30', studentCount: 22, sampaitarget: 9, monthlyStatus: 'Belum Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_2IS', sheetTab: '2IS', className: '2 IBNU SINA', staffId: 'STF012', teacherName: 'MUHAMMAD JAILANI SHOLEHIN BIN ISA', juzukTarget: 'Juzuk 29 & 28 1/2', studentCount: 24, sampaitarget: 11, monthlyStatus: 'Belum Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_2IK', sheetTab: '2IK', className: '2 IBNU KHALDUN', staffId: 'STF013', teacherName: 'ZAID BIN ANUAR', juzukTarget: 'Juzuk 29 & 28 1/2', studentCount: 23, sampaitarget: 15, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_2IR', sheetTab: '2IR', className: '2 IBNU RUSHD', staffId: 'STF005', teacherName: 'MUHAMMAD HIZZUDIN BIN SUHAIMI', juzukTarget: 'Juzuk 29 & 28 1/2', studentCount: 22, sampaitarget: 13, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_3IS', sheetTab: '3IS', className: '3 IBNU SINA', staffId: 'STF008', teacherName: 'MOHD FAKHRUL HAKIMI BIN HAMIDI', juzukTarget: 'Juzuk 28 & 27', studentCount: 25, sampaitarget: 18, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_3IK', sheetTab: '3IK', className: '3 IBNU KHALDUN', staffId: 'STF009', teacherName: 'MUHAMMAD ALHAKIM BIN AHMAD', juzukTarget: 'Juzuk 28 & 27', studentCount: 24, sampaitarget: 16, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_3IR', sheetTab: '3IR', className: '3 IBNU RUSHD', staffId: 'STF015', teacherName: 'NOOR SHARIZIE BINTI RIDHUAN', juzukTarget: 'Juzuk 28 & 27', studentCount: 22, sampaitarget: 12, monthlyStatus: 'Belum Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_4IS', sheetTab: '4IS', className: '4 IBNU SINA', staffId: 'STF011', teacherName: 'MUHAMMAD HAZIM BIN HASSHIM', juzukTarget: 'Juzuk 26 & 25', studentCount: 26, sampaitarget: 19, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_4IK', sheetTab: '4IK', className: '4 IBNU KHALDUN', staffId: 'STF019', teacherName: "NUR QURRATUL 'AINI BINTI RUSLAN", juzukTarget: 'Juzuk 26 & 25', studentCount: 25, sampaitarget: 17, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_4IR', sheetTab: '4IR', className: '4 IBNU RUSHD', staffId: 'STF016', teacherName: 'NOR HAFIZAH BINTI HUSIN', juzukTarget: 'Juzuk 26 & 25', studentCount: 23, sampaitarget: 14, monthlyStatus: 'Belum Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_5IS', sheetTab: '5IS', className: '5 IBNU SINA', staffId: 'STF021', teacherName: 'HAZIRAH BINTI ZAKARIA TALIB', juzukTarget: 'Juzuk 24 & 23', studentCount: 25, sampaitarget: 20, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_5IK', sheetTab: '5IK', className: '5 IBNU KHALDUN', staffId: 'STF006', teacherName: 'MD NOOR HAZIM BIN AB HAMID', juzukTarget: 'Juzuk 24 & 23', studentCount: 24, sampaitarget: 15, monthlyStatus: 'Belum Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_5IR', sheetTab: '5IR', className: '5 IBNU RUSHD', staffId: 'STF022', teacherName: 'WAN HANAN BINTI WAN HASSAN', juzukTarget: 'Juzuk 24 & 23', studentCount: 22, sampaitarget: 13, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_6IS', sheetTab: '6IS', className: '6 IBNU SINA', staffId: 'STF004', teacherName: 'FATIN NASIRAH BINTI ND SARIF', juzukTarget: 'Juzuk 22 & 21', studentCount: 24, sampaitarget: 21, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_6IK', sheetTab: '6IK', className: '6 IBNU KHALDUN', staffId: 'STF010', teacherName: 'MUHAMMAD DANIEL BIN BADRUL', juzukTarget: 'Juzuk 22 & 21', studentCount: 23, sampaitarget: 18, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' },
+  { id: 'HFZ_6IR', sheetTab: '6IR', className: '6 IBNU RUSHD', staffId: 'STF014', teacherName: 'FARIHAN NOOR BINTI MD REJAB', juzukTarget: 'Juzuk 22 & 21', studentCount: 21, sampaitarget: 16, monthlyStatus: 'Lengkap Kemaskini', latestMonth: 'November 2026' }
+];
+
+const INITIAL_STUDENT_DISCIPLINE = [
+  {
+    id: 'SDIS001',
+    createdAt: '2026-11-18T07:50:00Z',
+    date: '2026-11-18',
+    time: '07:50 PG',
+    className: '4 IBNU SINA',
+    studentName: 'ABDUL RAHMAN MUAZ BIN MUHAMMAD AERIF',
+    incident: 'Lewat masuk kelas selepas rehat & tidak membawa buku latihan',
+    teacherAction: 'Teguran lisan, dicatat nama & diarahkan menyiapkan latihan pada waktu rehat',
+    reportedBy: 'MUHAMMAD HAZIM BIN HASSHIM',
+    hemStatus: 'Dalam Perhatian PK HEM'
+  },
+  {
+    id: 'SDIS002',
+    createdAt: '2026-11-21T10:15:00Z',
+    date: '2026-11-21',
+    time: '10:15 PG',
+    className: '4 IBNU SINA',
+    studentName: 'ABDUL RAHMAN MUAZ BIN MUHAMMAD AERIF',
+    incident: 'Bergurau kasar di koridor & mengabaikan arahan guru bertugas',
+    teacherAction: 'Diasingkan seketika, dinasihatkan di tepi kelas & dirujuk kepada PK HEM',
+    reportedBy: 'MOHD EDRUS BIN ABU BAKAR',
+    hemStatus: 'Perlu Panggilan / Kaunseling'
+  }
+];
+
+const INITIAL_LEAVE_REQUESTS = [
+  {
+    id: 'LEAVE001',
+    createdAt: '2026-11-24T08:00:00Z',
+    staffId: 'STF011',
+    staffName: 'MUHAMMAD HAZIM BIN HASSHIM',
+    position: 'GURU AKADEMIK',
+    leaveType: 'Cuti Rehat Khas (CRK)',
+    date: '2026-11-26',
+    period: 'Waktu 1 - 4 (08:00 - 10:30 PG)',
+    className: '4 IBNU SINA',
+    reason: 'Urusan keluarga kecemasan',
+    status: 'Menunggu Kelulusan',
+    reliefAssigned: ''
+  }
+];
+
+const INITIAL_TEACHER_DISCIPLINE = [
+  {
+    id: 'TDIS001',
+    createdAt: '2026-11-20T10:00:00Z',
+    date: '2026-11-20',
+    teacherName: 'AZRINA BINTI AB RAHMAN',
+    position: 'GURU AKADEMIK',
+    offenseType: 'Kelewatan Penghantaran e-RPM',
+    weeksRef: 'Minggu 36, Minggu 37',
+    fileName: 'ERPM_SRITSAT_2027_AZRINA',
+    actionTaken: 'Peringatan lisan & surat teguran pentadbiran pertama',
+    recordedBy: 'NURUL FARHANA BINTI KHAIRUZAMAN',
+    status: 'Dalam Tindakan'
+  }
+];
+
+const INITIAL_RELIEFS = [
+  {
+    id: 'REL001',
+    createdAt: '2026-11-24T09:00:00Z',
+    date: '2026-11-26',
+    absentTeacher: 'NUR SHUHADA BINTI RUSLAN',
+    period: 'Waktu 3 - 6 (09:30 - 12:00 TGH)',
+    className: '5 IBNU SINA',
+    reliefTeacher: 'MUHAMMAD DANIEL BIN BADRUL',
+    leaveRef: 'Cuti Sakit (MC)'
+  }
+];
+
+const ROLES = {
+  ADMIN: {
+    id: 'ADMIN',
+    label: 'Pentadbir / Guru Besar (Akses Penuh)',
+    badgeColor: 'bg-emerald-900 text-amber-300 border-amber-400/50'
+  },
+  PK_PENTADBIRAN: {
+    id: 'PK_PENTADBIRAN',
+    label: 'PK Pentadbiran (Akses Penuh)',
+    badgeColor: 'bg-blue-900 text-amber-200 border-blue-400/40'
+  },
+  PK_HEM: {
+    id: 'PK_HEM',
+    label: 'PK HEM & PK KO',
+    badgeColor: 'bg-teal-800 text-white border-teal-400/40'
+  },
+  KAUNSELOR: {
+    id: 'KAUNSELOR',
+    label: 'Kaunselor & HEM',
+    badgeColor: 'bg-indigo-800 text-white border-indigo-300/40'
+  },
+  PENYELARAS_TAHFIZ: {
+    id: 'PENYELARAS_TAHFIZ',
+    label: 'PK Tahfiz & Diniah',
+    badgeColor: 'bg-amber-700 text-white border-amber-300/50'
+  },
+  GURU: {
+    id: 'GURU',
+    label: 'Guru SRITSAT',
+    badgeColor: 'bg-slate-700 text-emerald-200 border-slate-400/40'
+  }
+};
+
+const INITIAL_MEMOS = [
+  {
+    id: 'MEMO001',
+    title: 'Ujian Rintis Live Feed e-SRITSAT (Sesi 2027)',
+    category: 'LIVE FEED',
+    date: '24 Nov 2026',
+    author: 'NURUL FARHANA BINTI KHAIRUZAMAN (PK Pentadbiran)',
+    content: 'Semua kemaskini e-RPM, Rekod Hafazan Bulanan, Cuti & Relief, serta Disiplin Pelajar diselaraskan secara langsung di awan.'
+  }
+];
+
+const INITIAL_COUNTDOWNS = [
+  {
+    id: 'CD001',
+    title: 'Penutupan Rekod Hafazan Bulanan Nov',
+    targetDate: '2026-11-30T17:00:00',
+    location: 'Google Sheets Hafazan 2027'
+  },
+  {
+    id: 'CD002',
+    title: 'Peperiksaan Akhir Tahun (PAT)',
+    targetDate: '2026-12-07T08:00:00',
+    location: 'Semua Kelas SRITSAT'
+  }
+];
+
+// ============================================================================
+// APLIKASI UTAMA e-SRITSAT (LIVE FEED FIRESTORE + UI PENUH)
+// ============================================================================
+export default function App() {
+  const [staffList, setStaffList] = useState(INITIAL_STAFF_2027);
+  const [erpmSheetsStatus, setErpmSheetsStatus] = useState(INITIAL_ERPM_SHEETS);
+  const [hafazanClasses, setHafazanClasses] = useState(INITIAL_HAFAZAN_CLASSES);
+  const [studentDisciplineList, setStudentDisciplineList] = useState(INITIAL_STUDENT_DISCIPLINE);
+  const [leaveRequests, setLeaveRequests] = useState(INITIAL_LEAVE_REQUESTS);
+  const [teacherDisciplineList, setTeacherDisciplineList] = useState(INITIAL_TEACHER_DISCIPLINE);
+  const [reliefs, setReliefs] = useState(INITIAL_RELIEFS);
+  const [memos] = useState(INITIAL_MEMOS);
+  const [countdowns] = useState(INITIAL_COUNTDOWNS);
+  const [liveConnected, setLiveConnected] = useState(false);
+
+  const [currentUser, setCurrentUser] = useState(null);
+  const [loginEmail, setLoginEmail] = useState('motoex5ku@gmail.com');
+  const [loginPassword, setLoginPassword] = useState('Hafiz001');
+  const [loginError, setLoginError] = useState('');
+
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [pentadbiranSubTab, setPentadbiranSubTab] = useState('erpm');
+  const [hemSubTab, setHemSubTab] = useState('rekod');
+  const [hafazanSearch, setHafazanSearch] = useState('');
+  const [hemSearch, setHemSearch] = useState('');
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [toastMessage, setToastMessage] = useState(null);
+
+  const [editingWeeksSheet, setEditingWeeksSheet] = useState(null);
+  const [weeksInputText, setWeeksInputText] = useState('');
+
+  const [showTeacherDisciplineModal, setShowTeacherDisciplineModal] = useState(false);
+  const [teacherDisciplineForm, setTeacherDisciplineForm] = useState({
+    teacherName: '',
+    position: 'GURU AKADEMIK',
+    offenseType: 'Kelewatan Penghantaran e-RPM',
+    weeksRef: '',
+    fileName: '',
+    actionTaken: 'Amaran & Panggilan Perbincangan Pentadbiran',
+    status: 'Dalam Tindakan'
+  });
+
+  const [showStudentDisciplineModal, setShowStudentDisciplineModal] = useState(false);
+  const [studentDisciplineForm, setStudentDisciplineForm] = useState({
+    date: new Date().toISOString().slice(0, 10),
+    time: '09:30 PG',
+    className: '4 IBNU SINA',
+    studentName: '',
+    incident: '',
+    teacherAction: ''
+  });
+
+  const [showLeaveModal, setShowLeaveModal] = useState(false);
+  const [leaveForm, setLeaveForm] = useState({
+    leaveType: 'Cuti Rehat Khas (CRK)',
+    date: '2026-11-26',
+    period: 'Waktu 1 - 4 (08:00 - 10:30 PG)',
+    className: '4 IBNU SINA',
+    reason: ''
+  });
+
+  const [linkingLeaveItem, setLinkingLeaveItem] = useState(null);
+  const [selectedReliefTeacher, setSelectedReliefTeacher] = useState('MUHAMMAD DANIEL BIN BADRUL');
+
+  const showToast = (msg) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  // Sambungan Live Feed Cloud Firestore (onSnapshot)
+  useEffect(() => {
+    if (!isFirebaseConfigured || !db) return;
+
+    let unsubErpm = () => {};
+    let unsubHafazan = () => {};
+    let unsubStudentDisc = () => {};
+    let unsubTeacherDisc = () => {};
+    let unsubLeaves = () => {};
+    let unsubReliefs = () => {};
+    let unsubStaff = () => {};
+
+    const initLiveCollections = async () => {
+      try {
+        const erpmSnap = await getDocs(collection(db, 'erpmSheets'));
+        if (erpmSnap.empty) {
+          for (const item of INITIAL_ERPM_SHEETS) {
+            await setDoc(doc(db, 'erpmSheets', item.id), item);
+          }
+        }
+
+        const hafazanSnap = await getDocs(collection(db, 'hafazanClasses'));
+        if (hafazanSnap.empty) {
+          for (const item of INITIAL_HAFAZAN_CLASSES) {
+            await setDoc(doc(db, 'hafazanClasses', item.id), item);
+          }
+        }
+
+        const staffSnap = await getDocs(collection(db, 'staff2027'));
+        if (staffSnap.empty) {
+          for (const item of INITIAL_STAFF_2027) {
+            await setDoc(doc(db, 'staff2027', item.id), item);
+          }
+        }
+
+        unsubErpm = onSnapshot(collection(db, 'erpmSheets'), (snap) => {
+          if (!snap.empty) {
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => a.id.localeCompare(b.id));
+            setErpmSheetsStatus(list);
+          }
+          setLiveConnected(true);
+        });
+
+        unsubHafazan = onSnapshot(collection(db, 'hafazanClasses'), (snap) => {
+          if (!snap.empty) {
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => a.id.localeCompare(b.id));
+            setHafazanClasses(list);
+          }
+          setLiveConnected(true);
+        });
+
+        unsubStudentDisc = onSnapshot(
+          query(collection(db, 'studentDiscipline'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            setStudentDisciplineList(list.length > 0 ? list : INITIAL_STUDENT_DISCIPLINE);
+            setLiveConnected(true);
+          }
+        );
+
+        unsubTeacherDisc = onSnapshot(
+          query(collection(db, 'teacherDiscipline'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            setTeacherDisciplineList(list.length > 0 ? list : INITIAL_TEACHER_DISCIPLINE);
+            setLiveConnected(true);
+          }
+        );
+
+        unsubLeaves = onSnapshot(
+          query(collection(db, 'leaveRequests'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            setLeaveRequests(list.length > 0 ? list : INITIAL_LEAVE_REQUESTS);
+            setLiveConnected(true);
+          }
+        );
+
+        unsubReliefs = onSnapshot(
+          query(collection(db, 'reliefs'), orderBy('createdAt', 'desc')),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+            setReliefs(list.length > 0 ? list : INITIAL_RELIEFS);
+            setLiveConnected(true);
+          }
+        );
+
+        unsubStaff = onSnapshot(collection(db, 'staff2027'), (snap) => {
+          if (!snap.empty) {
+            const list = snap.docs
+              .map((d) => ({ id: d.id, ...d.data() }))
+              .sort((a, b) => (a.bil || 999) - (b.bil || 999));
+            setStaffList(list);
+          }
+        });
+      } catch (err) {
+        console.error('Firestore live init error:', err);
+        setLiveConnected(false);
+      }
+    };
+
+    initLiveCollections();
+
+    return () => {
+      unsubErpm();
+      unsubHafazan();
+      unsubStudentDisc();
+      unsubTeacherDisc();
+      unsubLeaves();
+      unsubReliefs();
+      unsubStaff();
+    };
+  }, []);
+
+  const isFullSystemAccess =
+    Boolean(currentUser) &&
+    (currentUser.id === 'STF001' ||
+      currentUser.id === 'STF002' ||
+      currentUser.role === 'ADMIN' ||
+      currentUser.role === 'PK_PENTADBIRAN');
+
+  const isManagementRole =
+    isFullSystemAccess ||
+    (Boolean(currentUser) &&
+      ['PK_HEM', 'PENYELARAS_TAHFIZ', 'KAUNSELOR'].includes(currentUser.role));
+
+  const canViewFullStudentDiscipline =
+    isFullSystemAccess ||
+    Boolean(
+      currentUser &&
+        (currentUser.role === 'PK_HEM' || currentUser.role === 'KAUNSELOR')
+    );
+
+  const isQuranTeacher =
+    Boolean(currentUser) &&
+    (Boolean(currentUser.isGuruTahfiz) ||
+      /tahfiz|quran|talaqqi|hafazan|tasmik/i.test(
+        `${currentUser.position || ''} ${currentUser.subject || ''}`
+      ));
+
+  const canMonitorAllHafazan =
+    isFullSystemAccess ||
+    Boolean(currentUser && currentUser.role === 'PENYELARAS_TAHFIZ');
+
+  const pendingLeavesCount = leaveRequests.filter(
+    (l) => l.status === 'Menunggu Kelulusan'
+  ).length;
+
+  const studentFrequencySummary = useMemo(() => {
+    const map = new Map();
+    studentDisciplineList.forEach((item) => {
+      const cleanName = (item.studentName || '').trim().toUpperCase();
+      if (!cleanName) return;
+      const existing = map.get(cleanName) || {
+        studentName: cleanName,
+        className: item.className,
+        count: 0,
+        lastDate: item.date,
+        lastIncident: item.incident,
+        hemStatus: item.hemStatus || 'Dalam Perhatian PK HEM'
+      };
+      existing.count += 1;
+      existing.className = item.className || existing.className;
+      existing.lastDate = item.date;
+      existing.lastIncident = item.incident;
+      if (item.hemStatus) existing.hemStatus = item.hemStatus;
+      map.set(cleanName, existing);
+    });
+
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [studentDisciplineList]);
+
+  const handleFormLogin = (e) => {
+    e.preventDefault();
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    const rawPass = loginPassword.trim();
+
+    const matched = staffList.find((s) => (s.email || '').toLowerCase() === cleanEmail);
+    if (!matched) {
+      setLoginError('Email tidak dijumpai dalam senarai guru SRITSAT 2027.');
+      return;
+    }
+    if (!matched.password || matched.password !== rawPass) {
+      setLoginError('Password tidak sepadan dengan email guru tersebut.');
+      return;
+    }
+
+    setCurrentUser(matched);
+    setActiveTab('dashboard');
+    setLoginError('');
+    showToast(`Selamat datang, ${matched.name}`);
+  };
+
+  const fillDemoCredentials = (emailVal, passVal) => {
+    setLoginEmail(emailVal);
+    setLoginPassword(passVal);
+    setLoginError('');
+  };
+
+  const handleSaveStudentDiscipline = async (e) => {
+    e.preventDefault();
+    const cleanStudentName = studentDisciplineForm.studentName.trim().toUpperCase();
+    if (!cleanStudentName) return;
+
+    const prevCount = studentDisciplineList.filter(
+      (d) => (d.studentName || '').trim().toUpperCase() === cleanStudentName
+    ).length;
+    const nextCount = prevCount + 1;
+
+    const newEntry = {
+      createdAt: new Date().toISOString(),
+      date: studentDisciplineForm.date,
+      time: studentDisciplineForm.time,
+      className: studentDisciplineForm.className,
+      studentName: cleanStudentName,
+      incident: studentDisciplineForm.incident.trim(),
+      teacherAction: studentDisciplineForm.teacherAction.trim(),
+      reportedBy: currentUser.name,
+      hemStatus: nextCount >= 2 ? 'Kes Berulang • Perhatian PK HEM' : 'Baru Dikey-In • Rujukan PK HEM'
+    };
+
+    if (isFirebaseConfigured && db) {
+      await addDoc(collection(db, 'studentDiscipline'), newEntry);
+    } else {
+      setStudentDisciplineList((prev) => [{ id: `SDIS_${Date.now()}`, ...newEntry }, ...prev]);
+    }
+
+    showToast(`Salah laku ${cleanStudentName} (Kali ke-${nextCount}) direkodkan ke HEM!`);
+    setShowStudentDisciplineModal(false);
+    setStudentDisciplineForm({
+      date: new Date().toISOString().slice(0, 10),
+      time: '09:30 PG',
+      className: '4 IBNU SINA',
+      studentName: '',
+      incident: '',
+      teacherAction: ''
+    });
+  };
+
+  const handleUpdateHemStatus = async (recordId, nextStatus) => {
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'studentDiscipline', recordId), { hemStatus: nextStatus });
+    } else {
+      setStudentDisciplineList((prev) =>
+        prev.map((rec) => (rec.id === recordId ? { ...rec, hemStatus: nextStatus } : rec))
+      );
+    }
+    showToast(`Status HEM dikemaskini: ${nextStatus}`);
+  };
+
+  const handleSubmitLeaveRequest = async (e) => {
+    e.preventDefault();
+    const newLeave = {
+      createdAt: new Date().toISOString(),
+      staffId: currentUser.id,
+      staffName: currentUser.name,
+      position: currentUser.position,
+      ...leaveForm,
+      status: 'Menunggu Kelulusan',
+      reliefAssigned: ''
+    };
+
+    if (isFirebaseConfigured && db) {
+      await addDoc(collection(db, 'leaveRequests'), newLeave);
+    } else {
+      setLeaveRequests((prev) => [{ id: `LEAVE_${Date.now()}`, ...newLeave }, ...prev]);
+    }
+
+    showToast('Permohonan cuti dihantar kepada Guru Besar & PK Pentadbiran!');
+    setShowLeaveModal(false);
+    setLeaveForm({
+      leaveType: 'Cuti Rehat Khas (CRK)',
+      date: '2026-11-26',
+      period: 'Waktu 1 - 4 (08:00 - 10:30 PG)',
+      className: '4 IBNU SINA',
+      reason: ''
+    });
+  };
+
+  const handleApproveAndLinkRelief = async (leaveItem, reliefGuruName, openExternal = true) => {
+    const chosenRelief = reliefGuruName || 'MUHAMMAD DANIEL BIN BADRUL';
+
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'leaveRequests', leaveItem.id), {
+        status: 'Diluluskan',
+        reliefAssigned: chosenRelief
+      });
+      await addDoc(collection(db, 'reliefs'), {
+        createdAt: new Date().toISOString(),
+        date: leaveItem.date,
+        absentTeacher: leaveItem.staffName,
+        period: leaveItem.period || 'Waktu Mengajar Terjejas',
+        className: leaveItem.className || 'Kelas Berkaitan',
+        reliefTeacher: chosenRelief,
+        leaveRef: leaveItem.leaveType
+      });
+    } else {
+      setLeaveRequests((prev) =>
+        prev.map((item) =>
+          item.id === leaveItem.id
+            ? { ...item, status: 'Diluluskan', reliefAssigned: chosenRelief }
+            : item
+        )
+      );
+      setReliefs((prev) => [
+        {
+          id: `REL_${Date.now()}`,
+          createdAt: new Date().toISOString(),
+          date: leaveItem.date,
+          absentTeacher: leaveItem.staffName,
+          period: leaveItem.period || 'Waktu Mengajar Terjejas',
+          className: leaveItem.className || 'Kelas Berkaitan',
+          reliefTeacher: chosenRelief,
+          leaveRef: leaveItem.leaveType
+        },
+        ...prev
+      ]);
+    }
+
+    const summaryText = `REKOD CUTI & RELIEF SRITSAT: Guru Tiada: ${leaveItem.staffName} | Tarikh: ${leaveItem.date} | Kelas: ${leaveItem.className} | Waktu: ${leaveItem.period} | Jenis Cuti: ${leaveItem.leaveType} | Guru Relief: ${chosenRelief}`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(summaryText).catch(() => {});
+    }
+
+    showToast(`Cuti ${leaveItem.staffName} diluluskan & dipautkan ke Sistem Relief!`);
+    setLinkingLeaveItem(null);
+
+    if (openExternal && typeof window !== 'undefined') {
+      window.open(RELIEF_SYSTEM_URL, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleRejectLeave = async (leaveItem) => {
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'leaveRequests', leaveItem.id), { status: 'Ditolak' });
+    } else {
+      setLeaveRequests((prev) =>
+        prev.map((item) => (item.id === leaveItem.id ? { ...item, status: 'Ditolak' } : item))
+      );
+    }
+    showToast(`Permohonan cuti ${leaveItem.staffName} ditolak.`);
+  };
+
+  const openEditMissingWeeks = (sheet) => {
+    setEditingWeeksSheet(sheet);
+    setWeeksInputText((sheet.missingWeeks || []).join(', '));
+  };
+
+  const handleSaveMissingWeeks = async (e) => {
+    e.preventDefault();
+    if (!editingWeeksSheet) return;
+    const parsedWeeks = weeksInputText
+      .split(',')
+      .map((w) => w.trim())
+      .filter(Boolean);
+
+    const nextStatus =
+      parsedWeeks.length === 0 ? 'Lengkap Sebelum Minggu Baru' : 'Belum Kemaskini';
+    const nextLatestWeek = parsedWeeks[parsedWeeks.length - 1] || editingWeeksSheet.latestWeek;
+
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'erpmSheets', editingWeeksSheet.id), {
+        missingWeeks: parsedWeeks,
+        weeklyStatus: nextStatus,
+        latestWeek: nextLatestWeek
+      });
+    } else {
+      setErpmSheetsStatus((prev) =>
+        prev.map((s) =>
+          s.id === editingWeeksSheet.id
+            ? {
+                ...s,
+                missingWeeks: parsedWeeks,
+                weeklyStatus: nextStatus,
+                latestWeek: nextLatestWeek
+              }
+            : s
+        )
+      );
+    }
+
+    showToast(`Rekod minggu e-RPM ${editingWeeksSheet.teacherName} dikemaskini!`);
+    setEditingWeeksSheet(null);
+  };
+
+  const openDisciplineFromErpm = (sheet, weeksPending = []) => {
+    const matchedStaff = staffList.find(
+      (stf) =>
+        stf.id === sheet.staffId ||
+        stf.name.toLowerCase() === sheet.teacherName.toLowerCase()
+    );
+    const weeksText =
+      weeksPending.length > 0 ? weeksPending.join(', ') : sheet.latestWeek || 'Minggu Semasa';
+
+    setTeacherDisciplineForm({
+      teacherName: sheet.teacherName,
+      position: matchedStaff?.position || 'GURU SRITSAT',
+      offenseType: 'Gagal / Lewat Menyiapkan e-RPM',
+      weeksRef: weeksText,
+      fileName: sheet.fileName || '',
+      actionTaken: `Direkodkan atas isu e-RPM belum siap (${weeksText})`,
+      status: 'Dalam Tindakan'
+    });
+    setShowTeacherDisciplineModal(true);
+  };
+
+  const openDisciplineFromHafazan = (cls) => {
+    const matchedStaff = staffList.find(
+      (stf) =>
+        stf.id === cls.staffId ||
+        stf.name.toLowerCase() === cls.teacherName.toLowerCase()
+    );
+    const refLabel = `${cls.className} (${cls.sheetTab}) — ${cls.latestMonth}`;
+
+    setTeacherDisciplineForm({
+      teacherName: cls.teacherName,
+      position: matchedStaff?.position || 'GURU TAHFIZ / HALAQAH',
+      offenseType: 'Gagal / Lewat Kemaskini Rekod Hafazan Bulanan',
+      weeksRef: refLabel,
+      fileName: `${HAFAZAN_MASTER_SHEET.title} [Tab: ${cls.sheetTab}]`,
+      actionTaken: `Direkodkan atas kelewatan kemaskini Rekod Hafazan Bulanan kelas ${cls.className} (${cls.latestMonth})`,
+      status: 'Dalam Tindakan'
+    });
+    setShowTeacherDisciplineModal(true);
+  };
+
+  const openManualTeacherDiscipline = () => {
+    const defaultTeacher = staffList[4] || staffList[0];
+    setTeacherDisciplineForm({
+      teacherName: defaultTeacher?.name || '',
+      position: defaultTeacher?.position || 'GURU SRITSAT',
+      offenseType: 'Salah Laku / Isu Pentadbiran',
+      weeksRef: '',
+      fileName: '',
+      actionTaken: '',
+      status: 'Dalam Tindakan'
+    });
+    setShowTeacherDisciplineModal(true);
+  };
+
+  const handleSaveTeacherDiscipline = async (e) => {
+    e.preventDefault();
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const newRecord = {
+      createdAt: new Date().toISOString(),
+      date: todayStr,
+      teacherName: teacherDisciplineForm.teacherName,
+      position: teacherDisciplineForm.position,
+      offenseType: teacherDisciplineForm.offenseType,
+      weeksRef: teacherDisciplineForm.weeksRef,
+      fileName: teacherDisciplineForm.fileName,
+      actionTaken: teacherDisciplineForm.actionTaken,
+      recordedBy: currentUser.name,
+      status: teacherDisciplineForm.status
+    };
+
+    if (isFirebaseConfigured && db) {
+      await addDoc(collection(db, 'teacherDiscipline'), newRecord);
+    } else {
+      setTeacherDisciplineList((prev) => [{ id: `TDIS_${Date.now()}`, ...newRecord }, ...prev]);
+    }
+
+    showToast(`Rekod disiplin guru untuk ${newRecord.teacherName} berjaya disimpan!`);
+    setShowTeacherDisciplineModal(false);
+    setActiveTab('pentadbiran');
+    setPentadbiranSubTab('disiplin_guru');
+  };
+
+  const handleToggleDisciplineStatus = async (recordId) => {
+    const target = teacherDisciplineList.find((r) => r.id === recordId);
+    const nextStatus = target?.status === 'Selesai' ? 'Dalam Tindakan' : 'Selesai';
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'teacherDiscipline', recordId), { status: nextStatus });
+    } else {
+      setTeacherDisciplineList((prev) =>
+        prev.map((rec) => (rec.id === recordId ? { ...rec, status: nextStatus } : rec))
+      );
+    }
+    showToast('Status rekod disiplin guru dikemaskini.');
+  };
+
+  const handleToggleHafazanClassStatus = async (cls) => {
+    const nextStatus =
+      cls.monthlyStatus === 'Lengkap Kemaskini' ? 'Belum Kemaskini' : 'Lengkap Kemaskini';
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'hafazanClasses', cls.id), { monthlyStatus: nextStatus });
+    } else {
+      setHafazanClasses((prev) =>
+        prev.map((c) => (c.id === cls.id ? { ...c, monthlyStatus: nextStatus } : c))
+      );
+    }
+    showToast(`Status Hafazan ${cls.className} dikemaskini: ${nextStatus}`);
+  };
+
+  // ==========================================================================
+  // SKRIN LOG MASUK
+  // ==========================================================================
+  if (!currentUser) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-slate-900 to-blue-950 flex items-center justify-center p-4 font-sans text-slate-800">
+        <div className="max-w-4xl w-full bg-white rounded-3xl shadow-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 border border-amber-400/30">
+          <div className="lg:col-span-5 bg-gradient-to-b from-emerald-900 via-emerald-950 to-slate-900 p-7 text-white flex flex-col justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold mb-5">
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+                {isFirebaseConfigured ? 'Live Feed Cloud Firestore Aktif' : 'Mod Ujian Rintis (Sedia Firestore)'}
+              </div>
+              <h1 className="text-2xl font-bold text-white">e-SRITSAT</h1>
+              <p className="text-xs text-emerald-200 mt-1">
+                Sistem Pengurusan Sekolah Rendah Islam Tahfiz Sains &amp; Teknologi
+              </p>
+              <p className="text-xs text-emerald-100/80 mt-4 leading-relaxed">
+                Log masuk menggunakan <strong>Email</strong> dan <strong>Password</strong>. Guru Besar &amp; PK Pentadbiran mempunyai <strong>akses penuh</strong> ke semua modul.
+              </p>
+            </div>
+            <div className="mt-6 pt-4 border-t border-emerald-800/70 text-xs text-emerald-200/80">
+              Senarai rasmi {staffList.length} guru &amp; staf SRITSAT 2027 • Sedia untuk Version 2.
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 p-6 sm:p-8 bg-slate-50 flex flex-col justify-between">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900">Log Masuk Guru &amp; Pengurusan</h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Masukkan email dan password yang berdaftar.
+              </p>
+
+              <form onSubmit={handleFormLogin} className="mt-4 space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Email (e-RPM)</label>
+                  <input
+                    type="email"
+                    required
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="contoh@gmail.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Password e-SRITSAT</label>
+                  <input
+                    type="password"
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Masukkan password"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+
+                {loginError && (
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{loginError}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  Log Masuk ke Sistem e-SRITSAT
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-slate-200">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
+                Isian Pantas Kredensial Ujian:
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => fillDemoCredentials('motoex5ku@gmail.com', 'Hafiz001')}
+                  className="p-2 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 text-left cursor-pointer"
+                >
+                  <div className="font-bold text-emerald-950">Guru Besar (Akses Penuh)</div>
+                  <div className="text-[11px] text-slate-500 truncate">motoex5ku@gmail.com</div>
+                  <div className="text-[10px] font-mono text-amber-800">Pass: Hafiz001</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fillDemoCredentials('Ukhtihana92@gmail.com', 'Far002')}
+                  className="p-2 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 text-left cursor-pointer"
+                >
+                  <div className="font-bold text-blue-950">Farhana PK1 (Akses Penuh)</div>
+                  <div className="text-[11px] text-slate-500 truncate">Ukhtihana92@gmail.com</div>
+                  <div className="text-[10px] font-mono text-amber-800">Pass: Far002</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fillDemoCredentials('kaunselor@sritsat.edu.my', 'Kaunselor028')}
+                  className="p-2 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 text-left cursor-pointer"
+                >
+                  <div className="font-bold text-indigo-950">Kaunselor / HEM</div>
+                  <div className="text-[11px] text-slate-500 truncate">kaunselor@sritsat.edu.my</div>
+                  <div className="text-[10px] font-mono text-amber-800">Pass: Kaunselor028</div>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const currentRoleInfo = ROLES[currentUser.role] || ROLES.GURU;
+
+  const navItems = [
+    { key: 'dashboard', label: 'Papan Pemuka Utama', icon: LayoutDashboard },
+    { key: 'pentadbiran', label: 'Pengurusan Pentadbiran', icon: Building2 },
+    { key: 'hem', label: `Pengurusan HEM (${studentDisciplineList.length})`, icon: HeartHandshake },
+    { key: 'tahfiz', label: 'Tahfiz & Diniah (Hafazan 2027)', icon: BookOpen },
+    { key: 'direktori', label: `Direktori Guru 2027 (${staffList.length})`, icon: Users }
+  ];
+
+  const incompleteErpmList = erpmSheetsStatus.filter((e) => {
+    const hasMissingWeeks = Array.isArray(e.missingWeeks) && e.missingWeeks.length > 0;
+    return (
+      hasMissingWeeks ||
+      (e.weeklyStatus !== 'Lengkap Sebelum Minggu Baru' &&
+        e.weeklyStatus !== 'Disemak & Disahkan')
+    );
+  });
+
+  const visibleHafazanClasses = hafazanClasses.filter((cls) => {
+    const matchRole =
+      canMonitorAllHafazan ||
+      cls.staffId === currentUser.id ||
+      cls.teacherName.toLowerCase() === currentUser.name.toLowerCase();
+
+    const q = hafazanSearch.trim().toLowerCase();
+    const matchQuery =
+      !q ||
+      cls.className.toLowerCase().includes(q) ||
+      cls.sheetTab.toLowerCase().includes(q) ||
+      cls.teacherName.toLowerCase().includes(q);
+
+    return matchRole && matchQuery;
+  });
+
+  const incompleteHafazanCount = hafazanClasses.filter(
+    (c) => c.monthlyStatus !== 'Lengkap Kemaskini'
+  ).length;
+
+  const visibleStudentDiscipline = studentDisciplineList.filter((rec) => {
+    const matchAccess =
+      canViewFullStudentDiscipline ||
+      (rec.reportedBy || '').toLowerCase() === currentUser.name.toLowerCase();
+
+    const q = hemSearch.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      rec.studentName.toLowerCase().includes(q) ||
+      rec.className.toLowerCase().includes(q) ||
+      rec.incident.toLowerCase().includes(q) ||
+      rec.reportedBy.toLowerCase().includes(q);
+
+    return matchAccess && matchSearch;
+  });
+
+  // ==========================================================================
+  // PAPARAN UTAMA SELEPAS LOG MASUK
+  // ==========================================================================
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col lg:flex-row font-sans text-slate-800">
+      {toastMessage && (
+        <div className="fixed bottom-5 right-5 z-50 bg-emerald-950 text-white px-4 py-3 rounded-xl shadow-2xl border border-amber-400/50 flex items-center gap-2.5">
+          <CheckCircle2 className="w-5 h-5 text-amber-400 shrink-0" />
+          <span className="text-sm font-medium">{toastMessage}</span>
+        </div>
+      )}
+
+      {isSidebarOpen && (
+        <div
+          className="fixed inset-0 bg-slate-900/60 z-30 lg:hidden"
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
+      {/* SIDEBAR */}
+      <aside
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-72 bg-gradient-to-b from-emerald-950 via-emerald-950 to-slate-950 text-white flex flex-col transition-transform duration-300 ${
+          isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+      >
+        <div className="p-5 border-b border-emerald-800/70 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-emerald-950 font-black text-xl">
+              S
+            </div>
+            <div>
+              <h1 className="font-bold text-lg text-white leading-none">e-SRITSAT</h1>
+              <span className="text-[11px] text-amber-300/90">
+                {liveConnected ? 'Live Feed Aktif' : 'Sesi 2027'}
+              </span>
+            </div>
+          </div>
+          <button onClick={() => setIsSidebarOpen(false)} className="lg:hidden p-1.5 text-emerald-300">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-4 m-3 rounded-2xl bg-emerald-900/60 border border-emerald-800/80">
+          <span className={`inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full border mb-1.5 ${currentRoleInfo.badgeColor}`}>
+            {currentRoleInfo.label}
+          </span>
+          <p className="text-sm font-bold text-white truncate">{currentUser.name}</p>
+          <p className="text-xs text-emerald-300 truncate">{currentUser.position}</p>
+          {isFullSystemAccess && (
+            <span className="inline-block mt-1.5 text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-400 text-emerald-950">
+              ✓ Akses Penuh Semua Bahagian
+            </span>
+          )}
+        </div>
+
+        <nav className="flex-1 px-3 py-2 space-y-1.5">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                onClick={() => {
+                  setActiveTab(item.key);
+                  setIsSidebarOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium transition cursor-pointer ${
+                  active
+                    ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-emerald-950 font-bold shadow-md'
+                    : 'text-emerald-100 hover:bg-emerald-900/80'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? 'text-emerald-950' : 'text-amber-400'}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-emerald-800/70">
+          <button
+            onClick={() => setCurrentUser(null)}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-red-950/70 hover:bg-red-900 text-red-200 text-sm font-medium border border-red-800/50 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            Log Keluar
+          </button>
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setIsSidebarOpen(true)}
+              className="lg:hidden p-2 rounded-xl bg-slate-100 text-slate-700"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900">
+                {navItems.find((n) => n.key === activeTab)?.label}
+              </h2>
+              <p className="text-xs text-slate-500 hidden sm:block">
+                SRITSAT • {isFirebaseConfigured ? 'Live Feed Cloud Firestore' : 'Mod Ujian Rintis'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowStudentDisciplineModal(true)}
+              className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-rose-800 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-red-600" />
+              <span>Key-In Disiplin Pelajar</span>
+            </button>
+
+            <div className="flex items-center gap-2 bg-slate-100 border border-slate-300 rounded-xl px-2.5 py-1.5">
+              <UserCog className="w-3.5 h-3.5 text-emerald-800" />
+              <label htmlFor="quick-switch" className="text-[11px] font-bold text-slate-600 hidden md:inline">
+                Uji Akaun:
+              </label>
+              <select
+                id="quick-switch"
+                value={currentUser.id}
+                onChange={(e) => {
+                  const target = staffList.find((s) => s.id === e.target.value);
+                  if (target) {
+                    setCurrentUser(target);
+                    showToast(`Bertukar ke akaun: ${target.name}`);
+                  }
+                }}
+                className="bg-transparent text-xs font-bold text-slate-900 focus:outline-none max-w-[180px] sm:max-w-[240px] cursor-pointer"
+              >
+                {staffList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.bil}. {s.name} ({s.position})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
+          {/* ================================================================
+              TAB 0: PAPAN PEMUKA UTAMA
+          ================================================================ */}
+          {activeTab === 'dashboard' && (
+            <div className="space-y-6">
+              {isManagementRole ? (
+                <div className="space-y-4">
+                  <div className="bg-gradient-to-r from-emerald-900 via-emerald-800 to-blue-950 rounded-2xl p-6 text-white shadow-md border border-amber-400/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                      <div className="inline-flex items-center gap-1.5 text-amber-300 text-xs font-semibold uppercase tracking-wider mb-1">
+                        <Sparkles className="w-3.5 h-3.5" /> DASHBOARD PENGURUSAN • {staffList.length} STAF BERDAFTAR
+                      </div>
+                      <h3 className="text-xl sm:text-2xl font-bold">{currentUser.name}</h3>
+                      <p className="text-sm text-emerald-100/90 mt-1">
+                        {isFullSystemAccess
+                          ? 'Akses Penuh Sistem: Pantau e-RPM, Cuti & Relief, Disiplin Guru, Pengurusan HEM & Disiplin Pelajar, serta Hafazan Bulanan.'
+                          : 'Pantau rekod disiplin pelajar, kekerapan nama naik & pengurusan unit SRITSAT.'}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        onClick={() => setActiveTab('hem')}
+                        className="px-4 py-2.5 bg-teal-700 hover:bg-teal-600 text-white font-bold rounded-xl text-xs sm:text-sm border border-teal-400/40 cursor-pointer"
+                      >
+                        HEM &amp; Disiplin Pelajar ({studentDisciplineList.length})
+                      </button>
+                      <button
+                        onClick={() => setActiveTab('tahfiz')}
+                        className="px-4 py-2.5 bg-emerald-700 hover:bg-emerald-600 text-white font-bold rounded-xl text-xs sm:text-sm border border-emerald-400/40 cursor-pointer"
+                      >
+                        Hafazan 2027 ({incompleteHafazanCount} Belum Siap)
+                      </button>
+                      <button
+                        onClick={() => {
+                          setPentadbiranSubTab('disiplin_guru');
+                          setActiveTab('pentadbiran');
+                        }}
+                        className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl text-xs sm:text-sm cursor-pointer"
+                      >
+                        Disiplin Guru ({teacherDisciplineList.length})
+                      </button>
+                      <button
+                        onClick={() => {
+                          setPentadbiranSubTab('erpm');
+                          setActiveTab('pentadbiran');
+                        }}
+                        className="px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-emerald-950 font-bold rounded-xl text-xs sm:text-sm cursor-pointer"
+                      >
+                        Urus e-RPM
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* NOTIFIKASI CUTI GURU (KHUSUS GURU BESAR & FARHANA PK PENTADBIRAN) */}
+                  {isFullSystemAccess && (
+                    <div className="bg-white rounded-2xl border-2 border-amber-400/80 shadow-xs p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center">
+                            <BellRing className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <h4 className="font-bold text-sm sm:text-base text-slate-900">
+                              Notifikasi Permohonan Cuti Guru ({pendingLeavesCount} Menunggu Kelulusan)
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Paparan khusus untuk <strong>Guru Besar</strong> &amp; <strong>Farhana (PK Pentadbiran)</strong> sahaja — dipautkan ke Sistem Relief.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPentadbiranSubTab('cuti_relief');
+                            setActiveTab('pentadbiran');
+                          }}
+                          className="text-xs font-bold text-emerald-800 hover:underline cursor-pointer"
+                        >
+                          Buka Panel Cuti &amp; Relief →
+                        </button>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {leaveRequests.map((lv) => (
+                          <div
+                            key={lv.id}
+                            className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200/90 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-bold text-sm text-slate-900">{lv.staffName}</span>
+                                <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 font-bold text-[10px]">
+                                  {lv.leaveType}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                                    lv.status === 'Diluluskan'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : lv.status === 'Ditolak'
+                                      ? 'bg-red-100 text-red-700'
+                                      : 'bg-amber-200 text-amber-950'
+                                  }`}
+                                >
+                                  {lv.status}
+                                </span>
+                              </div>
+                              <div className="text-slate-600">
+                                Tarikh: <strong>{lv.date}</strong> • Kelas/Waktu: <strong>{lv.className} ({lv.period})</strong> • Sebab: {lv.reason}
+                              </div>
+                              {lv.reliefAssigned && (
+                                <div className="text-emerald-800 font-semibold">
+                                  ✓ Dipautkan ke Sistem Relief — Guru Ganti: {lv.reliefAssigned}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {lv.status === 'Menunggu Kelulusan' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLinkingLeaveItem(lv);
+                                      setSelectedReliefTeacher('MUHAMMAD DANIEL BIN BADRUL');
+                                    }}
+                                    className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <ArrowRightLeft className="w-3.5 h-3.5 text-amber-300" />
+                                    Lulus &amp; Link Relief
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRejectLeave(lv)}
+                                    className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 font-bold text-xs cursor-pointer"
+                                  >
+                                    Tolak
+                                  </button>
+                                </>
+                              ) : (
+                                <a
+                                  href={RELIEF_SYSTEM_URL}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-3 py-1.5 rounded-xl bg-blue-900 hover:bg-blue-950 text-white font-bold text-xs inline-flex items-center gap-1"
+                                >
+                                  Buka Sistem Relief <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PEMANTAUAN e-RPM SEBELUM MINGGU BARU */}
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="w-5 h-5 text-red-600" />
+                        <h3 className="font-bold text-base text-slate-900">
+                          Pemantauan e-RPM Sebelum Minggu Baru ({incompleteErpmList.length} Belum Siap)
+                        </h3>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setPentadbiranSubTab('erpm');
+                          setActiveTab('pentadbiran');
+                        }}
+                        className="text-xs font-bold text-emerald-800 hover:underline cursor-pointer"
+                      >
+                        Semua Fail Drive →
+                      </button>
+                    </div>
+
+                    <div className="space-y-3">
+                      {incompleteErpmList.map((item) => {
+                        const matchedStaff = staffList.find(
+                          (stf) =>
+                            stf.id === item.staffId ||
+                            stf.name.toLowerCase() === item.teacherName.toLowerCase()
+                        );
+                        const teacherPhone = item.phone || matchedStaff?.phone || '';
+                        const weeksPending =
+                          Array.isArray(item.missingWeeks) && item.missingWeeks.length > 0
+                            ? item.missingWeeks
+                            : [item.latestWeek || 'Minggu Semasa'];
+
+                        const waHref = buildErpmWhatsAppUrl({
+                          teacherName: item.teacherName,
+                          phone: teacherPhone,
+                          missingWeeks: weeksPending,
+                          fileName: item.fileName
+                        });
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3"
+                          >
+                            <div className="flex items-start gap-3 min-w-0">
+                              <span
+                                className="w-7 h-7 rounded-full bg-red-600 text-white font-black text-sm flex items-center justify-center shrink-0 mt-0.5 shadow-xs animate-pulse"
+                                title={`Belum siap ${weeksPending.length} minggu: ${weeksPending.join(', ')}`}
+                              >
+                                !
+                              </span>
+
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-sm text-slate-900">
+                                    {item.teacherName}
+                                  </span>
+                                  <span className="px-2.5 py-0.5 rounded-full bg-red-600 text-white font-extrabold text-[11px]">
+                                    ! {weeksPending.length} Minggu Belum Update ({weeksPending.join(', ')})
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                  <span className="text-[11px] font-semibold text-rose-800 inline-flex items-center gap-1">
+                                    <CalendarClock className="w-3.5 h-3.5 text-red-600" />
+                                    Minggu Tertunggak:
+                                  </span>
+                                  {weeksPending.map((wk) => (
+                                    <span
+                                      key={wk}
+                                      className="px-2 py-0.5 rounded-md bg-white border border-red-300 text-red-700 font-bold text-[11px]"
+                                    >
+                                      {wk}
+                                    </span>
+                                  ))}
+                                </div>
+
+                                <div className="text-xs font-mono text-slate-600 truncate">
+                                  {item.fileName}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {teacherPhone ? `No. Tel: ${teacherPhone}` : 'No. telefon belum direkod'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0 self-end xl:self-center">
+                              <button
+                                type="button"
+                                onClick={() => openDisciplineFromErpm(item, weeksPending)}
+                                className="px-2.5 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+                              >
+                                <ShieldAlert className="w-3.5 h-3.5 text-amber-300" />
+                                Masuk Disiplin Guru
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => openEditMissingWeeks(item)}
+                                className="px-2.5 py-2 rounded-xl bg-white hover:bg-amber-50 text-slate-800 border border-slate-300 font-bold text-xs cursor-pointer transition"
+                              >
+                                Edit Minggu
+                              </button>
+
+                              <a
+                                href={waHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-2xs transition"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                WhatsApp
+                              </a>
+
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-3 py-2 rounded-xl bg-emerald-900 hover:bg-emerald-950 text-white font-bold text-xs inline-flex items-center gap-1 transition"
+                              >
+                                Semak Sheet <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* PORTAL INDIVIDU GURU */
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+                  <div>
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                      Portal Individu Guru SRITSAT
+                    </span>
+                    <h3 className="text-xl font-bold text-slate-900 mt-1">
+                      Assalamualaikum, {currentUser.name}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {currentUser.position} • {currentUser.phone || 'Tiada no. telefon'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowLeaveModal(true)}
+                      className="p-4 rounded-2xl bg-blue-50 hover:bg-blue-100/80 border border-blue-200 text-left transition cursor-pointer"
+                    >
+                      <div className="font-bold text-sm text-blue-950 flex items-center gap-1.5">
+                        <FileText className="w-4 h-4 text-blue-800" />
+                        Mohon Cuti
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        Hantar permohonan cuti untuk perhatian GB &amp; PK1.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPentadbiranSubTab('erpm');
+                        setActiveTab('pentadbiran');
+                      }}
+                      className="p-4 rounded-2xl bg-emerald-50 hover:bg-emerald-100/80 border border-emerald-200 text-left transition cursor-pointer"
+                    >
+                      <div className="font-bold text-sm text-emerald-950 flex items-center gap-1.5">
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-800" />
+                        e-RPM Mingguan
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        Semak &amp; buka fail Google Sheets e-RPM anda.
+                      </p>
+                    </button>
+
+                    {isQuranTeacher && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('tahfiz')}
+                        className="p-4 rounded-2xl bg-amber-50 hover:bg-amber-100/80 border border-amber-300 text-left transition cursor-pointer"
+                      >
+                        <div className="font-bold text-sm text-amber-950 flex items-center gap-1.5">
+                          <BookOpen className="w-4 h-4 text-amber-700" />
+                          Rekod Hafazan (Guru Quran)
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1">
+                          Kemaskini rekod hafazan bulanan kelas Al-Quran anda.
+                        </p>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setShowStudentDisciplineModal(true)}
+                      className="p-4 rounded-2xl bg-rose-50 hover:bg-rose-100/80 border border-rose-300 text-left transition cursor-pointer"
+                    >
+                      <div className="font-bold text-sm text-rose-950 flex items-center gap-1.5">
+                        <ShieldAlert className="w-4 h-4 text-red-600" />
+                        Rekod Disiplin Pelajar
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">
+                        Key-in tarikh, masa, kelas, pelajar, peristiwa &amp; tindakan guru.
+                      </p>
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const mySheet = erpmSheetsStatus.find(
+                      (s) =>
+                        s.staffId === currentUser.id ||
+                        s.teacherName.toLowerCase() === currentUser.name.toLowerCase()
+                    );
+                    if (!mySheet) return null;
+                    const pendingList = mySheet.missingWeeks || [];
+                    const isDone =
+                      pendingList.length === 0 &&
+                      mySheet.weeklyStatus === 'Lengkap Sebelum Minggu Baru';
+
+                    return (
+                      <div
+                        className={`p-4 rounded-xl border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isDone
+                            ? 'bg-emerald-50 border-emerald-300'
+                            : 'bg-rose-50 border-red-400'
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                            {!isDone && (
+                              <span className="w-5 h-5 rounded-full bg-red-600 text-white font-black text-xs flex items-center justify-center">
+                                !
+                              </span>
+                            )}
+                            <span>
+                              Status e-RPM Anda:{' '}
+                              <span className={isDone ? 'text-emerald-800' : 'text-red-700'}>
+                                {isDone
+                                  ? 'Lengkap Semua Minggu'
+                                  : `${pendingList.length} Minggu Belum Update (${pendingList.join(', ')})`}
+                              </span>
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono text-slate-600">
+                            {mySheet.fileName}
+                          </div>
+                        </div>
+                        <a
+                          href={mySheet.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          Buka e-RPM Saya <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                  <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+                    <Megaphone className="w-4 h-4 text-emerald-800" />
+                    Memo Sekolah
+                  </div>
+                  {memos.map((m) => (
+                    <div key={m.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                      <div className="font-bold text-slate-900">{m.title}</div>
+                      <p className="text-slate-600 mt-1">{m.content}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+                  <div className="flex items-center gap-2 font-bold text-sm text-slate-900">
+                    <Timer className="w-4 h-4 text-amber-600" />
+                    Countdown Takwim
+                  </div>
+                  {countdowns.map((cd) => (
+                    <div key={cd.id} className="p-3.5 rounded-xl bg-slate-900 text-white text-xs flex items-center justify-between">
+                      <div>
+                        <div className="font-bold">{cd.title}</div>
+                        <div className="text-[11px] text-emerald-200">{cd.location}</div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-lg bg-white/10 text-amber-300 font-bold">
+                        {new Date(cd.targetDate).toLocaleDateString('ms-MY', { day: '2-digit', month: 'short' })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================================================================
+              TAB 1: PENGURUSAN PENTADBIRAN
+          ================================================================ */}
+          {activeTab === 'pentadbiran' && (
+            <div className="space-y-4">
+              <div className="bg-white p-2 rounded-2xl border border-slate-200 flex flex-wrap gap-1.5">
+                <button
+                  onClick={() => setPentadbiranSubTab('erpm')}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer ${
+                    pentadbiranSubTab === 'erpm' ? 'bg-emerald-800 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-amber-300" />
+                  Pemantauan e-RPM &amp; Minggu Tertunggak
+                </button>
+                <button
+                  onClick={() => setPentadbiranSubTab('cuti_relief')}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer ${
+                    pentadbiranSubTab === 'cuti_relief' ? 'bg-blue-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <ArrowRightLeft className="w-4 h-4 text-amber-300" />
+                  Cuti Guru &amp; Sistem Relief ({leaveRequests.length})
+                </button>
+                <button
+                  onClick={() => setPentadbiranSubTab('disiplin_guru')}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold cursor-pointer ${
+                    pentadbiranSubTab === 'disiplin_guru'
+                      ? 'bg-red-700 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <ShieldAlert className={`w-4 h-4 ${pentadbiranSubTab === 'disiplin_guru' ? 'text-amber-300' : 'text-red-600'}`} />
+                  Disiplin Guru ({teacherDisciplineList.length})
+                </button>
+              </div>
+
+              {pentadbiranSubTab === 'erpm' && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+                    <div>
+                      <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                        Senarai Status &amp; Minggu Belum Update e-RPM Guru
+                      </h3>
+                    </div>
+                    <a
+                      href={ERPM_MASTER_DASHBOARD.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-2 rounded-xl bg-emerald-900 text-white text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      Dashboard Induk <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-emerald-950 text-white text-[11px] font-bold uppercase">
+                          <th className="py-3 px-4">Nama Guru</th>
+                          <th className="py-3 px-4">No. Telefon</th>
+                          <th className="py-3 px-4">Minggu Belum Update</th>
+                          <th className="py-3 px-4">Fail Google Sheets</th>
+                          <th className="py-3 px-4 text-right">Tindakan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {erpmSheetsStatus.map((sheet) => {
+                          const weeksPending = sheet.missingWeeks || [];
+                          const isCompleted =
+                            weeksPending.length === 0 &&
+                            (sheet.weeklyStatus === 'Lengkap Sebelum Minggu Baru' ||
+                              sheet.weeklyStatus === 'Disemak & Disahkan');
+
+                          const matchedStaff = staffList.find(
+                            (stf) =>
+                              stf.id === sheet.staffId ||
+                              stf.name.toLowerCase() === sheet.teacherName.toLowerCase()
+                          );
+                          const teacherPhone = sheet.phone || matchedStaff?.phone || '';
+                          const waHref = buildErpmWhatsAppUrl({
+                            teacherName: sheet.teacherName,
+                            phone: teacherPhone,
+                            missingWeeks: weeksPending,
+                            weekLabel: sheet.latestWeek,
+                            fileName: sheet.fileName
+                          });
+
+                          return (
+                            <tr key={sheet.id} className="hover:bg-slate-50">
+                              <td className="py-3 px-4">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {!isCompleted && (
+                                    <span className="w-5 h-5 rounded-full bg-red-600 text-white font-black text-xs flex items-center justify-center shrink-0 animate-pulse">
+                                      !
+                                    </span>
+                                  )}
+                                  <span className="font-bold text-slate-900">{sheet.teacherName}</span>
+                                  {!isCompleted && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openDisciplineFromErpm(sheet, weeksPending)}
+                                      className="px-2 py-0.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <ShieldAlert className="w-3 h-3 text-amber-300" />
+                                      Masuk Disiplin Guru
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-slate-600">
+                                {teacherPhone || '-'}
+                              </td>
+                              <td className="py-3 px-4">
+                                {isCompleted ? (
+                                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                                    Lengkap Semua Minggu
+                                  </span>
+                                ) : (
+                                  <div className="space-y-1">
+                                    <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-red-600 text-white">
+                                      ! {weeksPending.length} Minggu Tertunggak
+                                    </span>
+                                    <div className="flex flex-wrap gap-1">
+                                      {weeksPending.map((wk) => (
+                                        <span
+                                          key={wk}
+                                          className="px-1.5 py-0.5 rounded bg-red-50 border border-red-200 text-red-700 font-bold text-[11px]"
+                                        >
+                                          {wk}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 font-mono text-xs text-emerald-900">
+                                {sheet.fileName}
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  {!isCompleted && (
+                                    <a
+                                      href={waHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                      WhatsApp
+                                    </a>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditMissingWeeks(sheet)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
+                                  >
+                                    Edit Minggu
+                                  </button>
+                                  <a
+                                    href={sheet.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1.5 rounded-lg bg-emerald-900 text-white text-xs font-bold inline-flex items-center gap-1"
+                                  >
+                                    Sheet <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {pentadbiranSubTab === 'cuti_relief' && (
+                <div className="space-y-4">
+                  <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-bold text-base text-slate-900">
+                          Permohonan Cuti Guru &amp; Pautan Sistem Relief
+                        </h3>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowLeaveModal(true)}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5 text-amber-300" />
+                          Mohon Cuti
+                        </button>
+                        <a
+                          href={RELIEF_SYSTEM_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-950 text-white text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          Buka Sistem Relief <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {leaveRequests.map((lv) => (
+                        <div key={lv.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-sm text-slate-900">{lv.staffName}</span>
+                              <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-900 font-bold text-[10px]">
+                                {lv.leaveType}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                                lv.status === 'Diluluskan'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : lv.status === 'Ditolak'
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-amber-100 text-amber-900'
+                              }`}>
+                                {lv.status}
+                              </span>
+                            </div>
+                            <div className="text-slate-600">
+                              Tarikh: <strong>{lv.date}</strong> • Kelas/Waktu: <strong>{lv.className} ({lv.period})</strong> • Sebab: {lv.reason}
+                            </div>
+                            {lv.reliefAssigned && (
+                              <div className="text-emerald-800 font-bold">
+                                Guru Relief Ditetapkan: {lv.reliefAssigned}
+                              </div>
+                            )}
+                          </div>
+
+                          {isFullSystemAccess && lv.status === 'Menunggu Kelulusan' && (
+                            <div className="flex gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setLinkingLeaveItem(lv);
+                                  setSelectedReliefTeacher('MUHAMMAD DANIEL BIN BADRUL');
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs cursor-pointer"
+                              >
+                                Lulus &amp; Link Relief
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRejectLeave(lv)}
+                                className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-800 font-bold text-xs cursor-pointer"
+                              >
+                                Tolak
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5">
+                    <h4 className="font-bold text-sm text-slate-900">
+                      Rekod Relief Terselaras ({reliefs.length})
+                    </h4>
+                    {reliefs.map((r) => (
+                      <div key={r.id} className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200 text-xs">
+                        <strong>{r.date}</strong> • {r.className} ({r.period}) — Tiada: <span className="text-red-700 font-bold">{r.absentTeacher}</span> → Ganti: <span className="text-emerald-800 font-bold">{r.reliefTeacher}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {pentadbiranSubTab === 'disiplin_guru' && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rose-50/40">
+                    <div>
+                      <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                        <ShieldAlert className="w-5 h-5 text-red-600" />
+                        Rekod Disiplin &amp; Salah Laku Guru ({teacherDisciplineList.length})
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openManualTeacherDiscipline}
+                      className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-4 h-4 text-amber-300" />
+                      Tambah Rekod Disiplin Guru
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-slate-900 text-white text-[11px] font-bold uppercase">
+                          <th className="py-3 px-4">Tarikh &amp; Guru</th>
+                          <th className="py-3 px-4">Jenis Salah Laku / Isu</th>
+                          <th className="py-3 px-4">Minggu / Rujukan Rekod</th>
+                          <th className="py-3 px-4">Tindakan Diambil</th>
+                          <th className="py-3 px-4">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {teacherDisciplineList.map((rec) => (
+                          <tr key={rec.id} className="hover:bg-slate-50">
+                            <td className="py-3.5 px-4">
+                              <div className="font-bold text-slate-900">{rec.teacherName}</div>
+                              <div className="text-[11px] text-slate-500">{rec.position} • {rec.date}</div>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span className="px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 text-red-800 font-bold text-xs">
+                                {rec.offenseType}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-xs">
+                              {rec.weeksRef ? <div className="font-bold text-rose-700">{rec.weeksRef}</div> : <span className="text-slate-400">-</span>}
+                              {rec.fileName && <div className="font-mono text-[11px] text-slate-500 mt-0.5">{rec.fileName}</div>}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs text-slate-700 max-w-xs">
+                              <div>{rec.actionTaken}</div>
+                              <div className="text-[11px] text-slate-400 mt-1">Oleh: {rec.recordedBy}</div>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleDisciplineStatus(rec.id)}
+                                className={`px-2.5 py-1 rounded-full text-xs font-bold cursor-pointer ${
+                                  rec.status === 'Selesai'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-amber-100 text-amber-900'
+                                }`}
+                              >
+                                {rec.status}
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================================================================
+              TAB 2: PENGURUSAN HEM — REKOD DISIPLIN PELAJAR & KEKERAPAN
+          ================================================================ */}
+          {activeTab === 'hem' && (
+            <div className="space-y-5">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-950 text-[11px] font-bold">
+                        <KeyRound className="w-3 h-3 text-teal-800" />
+                        {canViewFullStudentDiscipline
+                          ? 'Akses Rekod Penuh (Guru Besar / PK Pentadbiran / PK HEM / Kaunselor)'
+                          : 'Paparan Key-In & Rekod Guru Sendiri'}
+                      </span>
+                    </div>
+                    <h3 className="font-bold text-base sm:text-lg text-slate-900">
+                      Pengurusan HEM — Rekod Disiplin Pelajar
+                    </h3>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowStudentDisciplineModal(true)}
+                    className="px-4 py-2.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-xs cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-4 h-4 text-amber-300" />
+                    Key-In Salah Laku Pelajar
+                  </button>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setHemSubTab('rekod')}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                        hemSubTab === 'rekod'
+                          ? 'bg-teal-800 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      Senarai Rekod Disiplin ({visibleStudentDiscipline.length})
+                    </button>
+
+                    {canViewFullStudentDiscipline && (
+                      <button
+                        type="button"
+                        onClick={() => setHemSubTab('kekerapan')}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+                          hemSubTab === 'kekerapan'
+                            ? 'bg-red-700 text-white'
+                            : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
+                        }`}
+                      >
+                        Kekerapan Nama Pelajar Naik ({studentFrequencySummary.length} Pelajar)
+                      </button>
+                    )}
+                  </div>
+
+                  <input
+                    type="text"
+                    placeholder="Cari nama pelajar, kelas atau peristiwa..."
+                    value={hemSearch}
+                    onChange={(e) => setHemSearch(e.target.value)}
+                    className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs bg-white w-full sm:w-72"
+                  />
+                </div>
+              </div>
+
+              {hemSubTab === 'rekod' && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-emerald-950 text-white text-[11px] font-bold uppercase tracking-wider">
+                          <th className="py-3.5 px-4">Tarikh &amp; Masa</th>
+                          <th className="py-3.5 px-4">Kelas &amp; Pelajar Terlibat</th>
+                          <th className="py-3.5 px-4">Peristiwa / Salah Laku</th>
+                          <th className="py-3.5 px-4">Tindakan Guru</th>
+                          <th className="py-3.5 px-4">Status &amp; Tindakan PK HEM</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {visibleStudentDiscipline.map((rec) => {
+                          const totalTimes = studentDisciplineList.filter(
+                            (x) =>
+                              (x.studentName || '').trim().toUpperCase() ===
+                              (rec.studentName || '').trim().toUpperCase()
+                          ).length;
+
+                          return (
+                            <tr key={rec.id} className="hover:bg-slate-50">
+                              <td className="py-3.5 px-4 whitespace-nowrap">
+                                <div className="font-bold text-slate-900">{rec.date}</div>
+                                <div className="text-xs text-slate-500 inline-flex items-center gap-1 mt-0.5">
+                                  <Clock className="w-3 h-3" />
+                                  {rec.time}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-bold text-slate-900">{rec.studentName}</span>
+                                  {canViewFullStudentDiscipline && (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                                        totalTimes >= 2
+                                          ? 'bg-red-600 text-white'
+                                          : 'bg-amber-100 text-amber-900'
+                                      }`}
+                                    >
+                                      Naik {totalTimes}x
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs font-semibold text-teal-800 mt-0.5">
+                                  {rec.className}
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  Direkodkan oleh: {rec.reportedBy}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4 text-xs text-slate-700 max-w-xs">
+                                {rec.incident}
+                              </td>
+                              <td className="py-3.5 px-4 text-xs text-slate-700 max-w-xs">
+                                {rec.teacherAction}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                {canViewFullStudentDiscipline ? (
+                                  <select
+                                    value={rec.hemStatus || 'Baru Dikey-In • Rujukan PK HEM'}
+                                    onChange={(e) => handleUpdateHemStatus(rec.id, e.target.value)}
+                                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-900 cursor-pointer"
+                                  >
+                                    <option value="Baru Dikey-In • Rujukan PK HEM">Baru Dikey-In • Rujukan PK HEM</option>
+                                    <option value="Dalam Perhatian PK HEM">Dalam Perhatian PK HEM</option>
+                                    <option value="Perlu Panggilan / Kaunseling">Perlu Panggilan / Kaunseling</option>
+                                    <option value="Rujukan Waris / Surat Amaran">Rujukan Waris / Surat Amaran</option>
+                                    <option value="Selesai Tindakan HEM">Selesai Tindakan HEM</option>
+                                  </select>
+                                ) : (
+                                  <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900">
+                                    {rec.hemStatus || 'Rujukan PK HEM'}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {hemSubTab === 'kekerapan' && canViewFullStudentDiscipline && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="p-4 sm:p-5 border-b border-slate-200 bg-rose-50/40">
+                    <h4 className="font-bold text-sm sm:text-base text-slate-900">
+                      Ringkasan Kekerapan Nama Pelajar Naik Disiplin (Tindakan Setrusnya PK HEM)
+                    </h4>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                      <thead>
+                        <tr className="bg-slate-900 text-white text-[11px] font-bold uppercase">
+                          <th className="py-3 px-4">Nama Pelajar</th>
+                          <th className="py-3 px-4">Kelas</th>
+                          <th className="py-3 px-4">Berapa Kali Naik</th>
+                          <th className="py-3 px-4">Peristiwa Terakhir</th>
+                          <th className="py-3 px-4">Cadangan Tindakan Setrusnya</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {studentFrequencySummary
+                          .filter(
+                            (item) =>
+                              !hemSearch.trim() ||
+                              item.studentName.toLowerCase().includes(hemSearch.trim().toLowerCase()) ||
+                              item.className.toLowerCase().includes(hemSearch.trim().toLowerCase())
+                          )
+                          .map((row) => {
+                            const actionSuggestion =
+                              row.count >= 3
+                                ? 'Amaran Bertulis & Panggilan Waris Segera'
+                                : row.count === 2
+                                ? 'Sesi Kaunseling & Amaran Lisan PK HEM'
+                                : 'Pemantauan & Teguran Rekod Awal';
+
+                            return (
+                              <tr key={row.studentName} className="hover:bg-slate-50">
+                                <td className="py-3.5 px-4 font-bold text-slate-900">
+                                  {row.studentName}
+                                </td>
+                                <td className="py-3.5 px-4 font-semibold text-teal-800">
+                                  {row.className}
+                                </td>
+                                <td className="py-3.5 px-4">
+                                  <span
+                                    className={`px-3 py-1 rounded-full text-xs font-extrabold ${
+                                      row.count >= 3
+                                        ? 'bg-red-600 text-white'
+                                        : row.count === 2
+                                        ? 'bg-amber-500 text-white'
+                                        : 'bg-slate-200 text-slate-800'
+                                    }`}
+                                  >
+                                    {row.count} Kali Naik
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-4 text-xs text-slate-600 max-w-xs">
+                                  <div>{row.lastIncident}</div>
+                                  <div className="text-[11px] text-slate-400 mt-0.5">
+                                    Tarikh terakhir: {row.lastDate}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 text-xs font-bold text-slate-800">
+                                  {actionSuggestion}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================================================================
+              TAB 3: TAHFIZ & DINIAH (REKOD HAFAZAN BULANAN SRITSAT 2027)
+          ================================================================ */}
+          {activeTab === 'tahfiz' && (
+            <div className="space-y-5">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 text-[11px] font-bold">
+                        <KeyRound className="w-3 h-3 text-emerald-700" />
+                        {canMonitorAllHafazan
+                          ? 'Mod Pemantauan Penuh (Guru Besar / PK Pentadbiran / PK Tahfiz)'
+                          : 'Mod Kemaskini Kelas Guru Sahaja'}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-500">
+                        {hafazanClasses.length} Tab Kelas (1IS – 6IR)
+                      </span>
+                    </div>
+                    <h3 className="font-bold text-base sm:text-lg text-slate-900">
+                      {HAFAZAN_MASTER_SHEET.title}
+                    </h3>
+                  </div>
+
+                  <a
+                    href={HAFAZAN_MASTER_SHEET.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2.5 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-xs shrink-0"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 text-amber-300" />
+                    Buka Google Sheets Hafazan 2027
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+
+                {canMonitorAllHafazan && (
+                  <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-slate-600">
+                      Status Kemaskini Bulanan:{' '}
+                      <strong className="text-emerald-800">
+                        {hafazanClasses.length - incompleteHafazanCount} / {hafazanClasses.length} Kelas Lengkap
+                      </strong>{' '}
+                      •{' '}
+                      <strong className="text-red-700">
+                        {incompleteHafazanCount} Kelas Belum Kemaskini
+                      </strong>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Cari kelas (cth: 1IS, 2IS) atau nama guru..."
+                      value={hafazanSearch}
+                      onChange={(e) => setHafazanSearch(e.target.value)}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 text-xs bg-white w-full sm:w-72"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                      <tr className="bg-emerald-950 text-white text-[11px] font-bold uppercase tracking-wider">
+                        <th className="py-3.5 px-4">Tab &amp; Kelas</th>
+                        <th className="py-3.5 px-4">Guru Tahfiz / Halaqah</th>
+                        <th className="py-3.5 px-4">Target Juzuk</th>
+                        <th className="py-3.5 px-4">Pencapaian Target</th>
+                        <th className="py-3.5 px-4">Status Rekod ({hafazanClasses[0]?.latestMonth})</th>
+                        <th className="py-3.5 px-4 text-right">Tindakan &amp; Pautan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {visibleHafazanClasses.map((cls) => {
+                        const isCompleted = cls.monthlyStatus === 'Lengkap Kemaskini';
+                        const matchedStaff = staffList.find(
+                          (stf) =>
+                            stf.id === cls.staffId ||
+                            stf.name.toLowerCase() === cls.teacherName.toLowerCase()
+                        );
+                        const teacherPhone = matchedStaff?.phone || '';
+                        const waHref = buildHafazanWhatsAppUrl({
+                          teacherName: cls.teacherName,
+                          phone: teacherPhone,
+                          className: `${cls.className} (${cls.sheetTab})`,
+                          monthLabel: cls.latestMonth
+                        });
+
+                        return (
+                          <tr key={cls.id} className="hover:bg-emerald-50/40 transition">
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-2">
+                                {!isCompleted && (
+                                  <span
+                                    className="w-5 h-5 rounded-full bg-red-600 text-white font-black text-xs flex items-center justify-center shrink-0 animate-pulse"
+                                  >
+                                    !
+                                  </span>
+                                )}
+                                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-950 font-mono font-extrabold text-xs">
+                                  {cls.sheetTab}
+                                </span>
+                                <span className="font-bold text-slate-900">{cls.className}</span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="font-bold text-slate-800">{cls.teacherName}</div>
+                              {teacherPhone && (
+                                <div className="text-[11px] font-mono text-slate-500">
+                                  {teacherPhone}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 font-semibold text-amber-900">
+                              {cls.juzukTarget}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs">
+                              <span className="font-bold text-emerald-800">
+                                {cls.sampaitarget} / {cls.studentCount} Murid
+                              </span>
+                              <span className="block text-[11px] text-slate-500">
+                                Sampai Target
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span
+                                className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                                  isCompleted
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-red-100 text-red-700'
+                                }`}
+                              >
+                                {isCompleted ? 'Lengkap Kemaskini' : '! Belum Kemaskini'}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-right">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                {canMonitorAllHafazan && !isCompleted && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openDisciplineFromHafazan(cls)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-red-700 hover:bg-red-800 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition"
+                                    >
+                                      <ShieldAlert className="w-3.5 h-3.5 text-amber-300" />
+                                      Masuk Disiplin Guru
+                                    </button>
+
+                                    <a
+                                      href={waHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1"
+                                    >
+                                      <MessageCircle className="w-3.5 h-3.5" />
+                                      WhatsApp
+                                    </a>
+                                  </>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleHafazanClassStatus(cls)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold cursor-pointer"
+                                >
+                                  {isCompleted ? 'Tanda Belum Siap' : 'Sahkan Lengkap'}
+                                </button>
+
+                                <a
+                                  href={HAFAZAN_MASTER_SHEET.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-900 hover:bg-emerald-950 text-white text-xs font-bold inline-flex items-center gap-1"
+                                >
+                                  Buka Tab {cls.sheetTab} <ExternalLink className="w-3 h-3" />
+                                </a>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================================================================
+              TAB 4: DIREKTORI GURU & STAF 2027
+          ================================================================ */}
+          {activeTab === 'direktori' && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                  <h3 className="font-bold text-slate-900">Senarai Nama Guru &amp; Staf SRITSAT 2027 ({staffList.length} Orang)</h3>
+                  <p className="text-xs text-slate-500">Email, password, dan nombor telefon rasmi.</p>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-emerald-950 text-white uppercase">
+                      <th className="py-3 px-4">Bil</th>
+                      <th className="py-3 px-4">Nama</th>
+                      <th className="py-3 px-4">Jawatan</th>
+                      <th className="py-3 px-4">Email (e-RPM)</th>
+                      <th className="py-3 px-4">Password</th>
+                      <th className="py-3 px-4">No. Telefon</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {staffList.map((stf, i) => (
+                      <tr key={stf.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-mono font-bold">{stf.bil || i + 1}</td>
+                        <td className="py-2.5 px-4 font-bold text-slate-900">{stf.name}</td>
+                        <td className="py-2.5 px-4 text-slate-600">{stf.position}</td>
+                        <td className="py-2.5 px-4 font-mono">{stf.email || '-'}</td>
+                        <td className="py-2.5 px-4 font-mono">{stf.password || '-'}</td>
+                        <td className="py-2.5 px-4 font-mono font-semibold text-emerald-800">{stf.phone || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* MODAL KEY-IN SALAH LAKU PELAJAR */}
+      {showStudentDisciplineModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5 text-red-600" />
+                Key-In Rekod Salah Laku Pelajar (Rujukan PK HEM)
+              </h3>
+              <button onClick={() => setShowStudentDisciplineModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveStudentDiscipline} className="space-y-3.5 text-xs sm:text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tarikh</label>
+                  <input
+                    type="date"
+                    required
+                    value={studentDisciplineForm.date}
+                    onChange={(e) =>
+                      setStudentDisciplineForm({ ...studentDisciplineForm, date: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Masa</label>
+                  <input
+                    type="text"
+                    required
+                    value={studentDisciplineForm.time}
+                    onChange={(e) =>
+                      setStudentDisciplineForm({ ...studentDisciplineForm, time: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Kelas</label>
+                  <select
+                    value={studentDisciplineForm.className}
+                    onChange={(e) =>
+                      setStudentDisciplineForm({ ...studentDisciplineForm, className: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold"
+                  >
+                    {hafazanClasses.map((hc) => (
+                      <option key={hc.id} value={hc.className}>
+                        {hc.className} ({hc.sheetTab})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Pelajar Terlibat</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nama penuh pelajar"
+                    value={studentDisciplineForm.studentName}
+                    onChange={(e) =>
+                      setStudentDisciplineForm({ ...studentDisciplineForm, studentName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Peristiwa / Salah Laku</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={studentDisciplineForm.incident}
+                  onChange={(e) =>
+                    setStudentDisciplineForm({ ...studentDisciplineForm, incident: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Tindakan Guru</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={studentDisciplineForm.teacherAction}
+                  onChange={(e) =>
+                    setStudentDisciplineForm({ ...studentDisciplineForm, teacherAction: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowStudentDisciplineModal(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-teal-800 hover:bg-teal-900 text-white cursor-pointer"
+                >
+                  Hantar Ke Rekod HEM
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL MOHON CUTI GURU */}
+      {showLeaveModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-slate-900">Borang Permohonan Cuti Guru</h3>
+              <button onClick={() => setShowLeaveModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSubmitLeaveRequest} className="space-y-3 text-xs sm:text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Jenis Cuti</label>
+                <select
+                  value={leaveForm.leaveType}
+                  onChange={(e) => setLeaveForm({ ...leaveForm, leaveType: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                >
+                  <option value="Cuti Rehat Khas (CRK)">Cuti Rehat Khas (CRK)</option>
+                  <option value="Cuti Sakit (MC)">Cuti Sakit (MC)</option>
+                  <option value="Kursus / Tugas Rasmi">Kursus / Tugas Rasmi</option>
+                  <option value="Cuti Kecemasan (EL)">Cuti Kecemasan (EL)</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Tarikh Cuti</label>
+                  <input
+                    type="date"
+                    required
+                    value={leaveForm.date}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, date: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Kelas Terjejas</label>
+                  <input
+                    type="text"
+                    required
+                    value={leaveForm.className}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, className: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Waktu / Slot Mengajar</label>
+                <input
+                  type="text"
+                  required
+                  value={leaveForm.period}
+                  onChange={(e) => setLeaveForm({ ...leaveForm, period: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Sebab Cuti</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={leaveForm.reason}
+                  onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLeaveModal(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-800 hover:bg-emerald-900 text-white cursor-pointer"
+                >
+                  Hantar Permohonan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL LULUS CUTI & LINK KE SISTEM RELIEF */}
+      {linkingLeaveItem && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-slate-900">
+                Lulus Cuti &amp; Pautkan Ke Sistem Relief
+              </h3>
+              <button onClick={() => setLinkingLeaveItem(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+              <div>Guru: <strong>{linkingLeaveItem.staffName}</strong></div>
+              <div>Tarikh: <strong>{linkingLeaveItem.date}</strong> • Kelas: <strong>{linkingLeaveItem.className}</strong></div>
+              <div>Waktu: <strong>{linkingLeaveItem.period}</strong></div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Pilih Guru Ganti (Relief)
+              </label>
+              <select
+                value={selectedReliefTeacher}
+                onChange={(e) => setSelectedReliefTeacher(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold"
+              >
+                {staffList
+                  .filter((s) => s.name !== linkingLeaveItem.staffName)
+                  .map((s) => (
+                    <option key={s.id} value={s.name}>
+                      {s.name} ({s.position})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setLinkingLeaveItem(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApproveAndLinkRelief(linkingLeaveItem, selectedReliefTeacher, false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+              >
+                Lulus &amp; Simpan Relief
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApproveAndLinkRelief(linkingLeaveItem, selectedReliefTeacher, true)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-900 hover:bg-blue-950 text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                Lulus &amp; Buka Sistem Relief <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KEMASKINI MINGGU BELUM UPDATE e-RPM */}
+      {editingWeeksSheet && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-slate-900">
+                Kemaskini Minggu Belum Update e-RPM
+              </h3>
+              <button onClick={() => setEditingWeeksSheet(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="text-xs text-slate-600">
+              Guru: <strong className="text-slate-900">{editingWeeksSheet.teacherName}</strong>
+            </div>
+            <form onSubmit={handleSaveMissingWeeks} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Senarai Minggu Belum Siap (pisahkan dengan koma)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Contoh: Minggu 37, Minggu 38, Minggu 39"
+                  value={weeksInputText}
+                  onChange={(e) => setWeeksInputText(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditingWeeksSheet(null)} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">
+                  Batal
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-800 hover:bg-emerald-900 text-white cursor-pointer">
+                  Simpan Rekod Minggu
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL MASUK / TAMBAH REKOD DISIPLIN GURU */}
+      {showTeacherDisciplineModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-base text-slate-900 flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5 text-red-600" />
+                Masuk Ke Rekod Disiplin Guru
+              </h3>
+              <button onClick={() => setShowTeacherDisciplineModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTeacherDiscipline} className="space-y-3.5 text-xs sm:text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Nama Guru</label>
+                <select
+                  value={teacherDisciplineForm.teacherName}
+                  onChange={(e) => {
+                    const picked = staffList.find((s) => s.name === e.target.value);
+                    setTeacherDisciplineForm({
+                      ...teacherDisciplineForm,
+                      teacherName: e.target.value,
+                      position: picked?.position || teacherDisciplineForm.position
+                    });
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-semibold"
+                >
+                  {staffList.map((s) => (
+                    <option key={s.id} value={s.name}>
+                      {s.name} ({s.position})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Jenis Salah Laku / Isu</label>
+                  <select
+                    value={teacherDisciplineForm.offenseType}
+                    onChange={(e) =>
+                      setTeacherDisciplineForm({ ...teacherDisciplineForm, offenseType: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="Gagal / Lewat Menyiapkan e-RPM">Gagal / Lewat Menyiapkan e-RPM</option>
+                    <option value="Gagal / Lewat Kemaskini Rekod Hafazan Bulanan">Gagal / Lewat Kemaskini Rekod Hafazan Bulanan</option>
+                    <option value="Kelewatan Penghantaran e-RPM">Kelewatan Penghantaran e-RPM</option>
+                    <option value="Tidak Mematuhi Jadual / Tugasan">Tidak Mematuhi Jadual / Tugasan</option>
+                    <option value="Salah Laku / Isu Pentadbiran">Salah Laku / Isu Pentadbiran</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Minggu / Bulan Berkaitan</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Minggu 38 / November 2026"
+                    value={teacherDisciplineForm.weeksRef}
+                    onChange={(e) =>
+                      setTeacherDisciplineForm({ ...teacherDisciplineForm, weeksRef: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">Tindakan / Catatan Salah Laku</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={teacherDisciplineForm.actionTaken}
+                  onChange={(e) =>
+                    setTeacherDisciplineForm({ ...teacherDisciplineForm, actionTaken: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowTeacherDisciplineModal(false)} className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">
+                  Batal
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-xl text-xs font-bold bg-red-700 hover:bg-red-800 text-white cursor-pointer">
+                  Simpan Ke Disiplin Guru
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
