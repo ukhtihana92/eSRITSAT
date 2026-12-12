@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Urus Akses — eSRITSAT</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+         background:#0f172a; color:#e2e8f0; padding:24px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:#94a3b8; font-size:13px; margin-bottom:20px; }
+  .card { background:#1e293b; border:1px solid #334155; border-radius:10px;
+          padding:16px; margin-bottom:16px; }
+  button { background:#059669; color:#fff; border:0; border-radius:6px;
+           padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; }
+  button:hover { background:#047857; }
+  button.ghost { background:#334155; }
+  button.ghost:hover { background:#475569; }
+  button.danger { background:#b91c1c; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  input, select { background:#0f172a; color:#e2e8f0; border:1px solid #475569;
+                  border-radius:6px; padding:6px 8px; font-size:13px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:#94a3b8; font-weight:600; padding:8px 6px;
+       border-bottom:1px solid #334155; font-size:12px; text-transform:uppercase; }
+  td { padding:6px; border-bottom:1px solid #1e293b; vertical-align:middle; }
+  tr:hover td { background:#243044; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px;
+          font-size:11px; font-weight:600; }
+  .pill.on { background:#065f46; color:#6ee7b7; }
+  .pill.off { background:#7f1d1d; color:#fca5a5; }
+  .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  .grow { flex:1; }
+  #msg { padding:10px 14px; border-radius:8px; font-size:13px; margin-bottom:14px; display:none; }
+  #msg.ok { background:#065f46; color:#d1fae5; display:block; }
+  #msg.err { background:#7f1d1d; color:#fecaca; display:block; }
+  .muted { color:#64748b; }
+</style>
+</head>
+<body>
+
+<h1>Urus Akses eSRITSAT</h1>
+<div class="sub">Cipta dan kemas kini dokumen <code>users/{email}</code> untuk kawalan akses Firestore.</div>
+
+<div id="msg"></div>
+
+<div class="card" id="loginCard">
+  <p style="margin:0 0 12px">Log masuk dengan akaun pentadbir untuk meneruskan.</p>
+  <button id="btnLogin">Log Masuk dengan Google</button>
+</div>
+
+<div id="app" style="display:none">
+  <div class="card">
+    <div class="toolbar">
+      <input id="search" class="grow" placeholder="Cari nama atau email..." />
+      <button class="ghost" id="btnReload">Muat Semula</button>
+      <button id="btnBulk">Cipta Akses Semua Guru</button>
+    </div>
+    <div class="muted" id="summary" style="font-size:12px;margin-bottom:10px"></div>
+    <div style="overflow:auto">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:50px">Bil</th>
+            <th>Nama</th>
+            <th>Email</th>
+            <th style="width:150px">Jawatan (profil)</th>
+            <th style="width:130px">Akses</th>
+            <th style="width:80px">Aktif</th>
+            <th style="width:150px"></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, getDocs, doc, setDoc, deleteDoc, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  projectId: "parabolic-forklift-2wjrd",
+  appId: "1:325903287932:web:2c2ffbf3aaa5c17b5f6bf9",
+  apiKey: "AIzaSyB9E6prKijqSzU9SBJ9Njm-P47rT1pv2_E",
+  authDomain: "parabolic-forklift-2wjrd.firebaseapp.com",
+  storageBucket: "parabolic-forklift-2wjrd.firebasestorage.app",
+  messagingSenderId: "325903287932"
+};
+const DB_ID = "ai-studio-31d9dbe6-8958-4261-8b5f-34dd5d57eaf1";
+
+const BOOTSTRAP_ADMINS = ["ukhtihana92@gmail.com", "motoex5ku@gmail.com"];
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app, DB_ID);
+
+const $ = (id) => document.getElementById(id);
+let rows = [];
+let usersMap = new Map();
+
+function toast(text, ok = true) {
+  const el = $("msg");
+  el.textContent = text;
+  el.className = ok ? "ok" : "err";
+  setTimeout(() => { el.className = ""; el.textContent = ""; }, 5000);
+}
+
+// StaffRole (profil) -> role (users)
+function toAccessRole(staffRole) {
+  switch (staffRole) {
+    case "ADMIN":
+    case "PK_PENTADBIRAN": return "admin";
+    case "PK_HEM":
+    case "KAUNSELOR": return "hem";
+    case "PK_KOKURIKULUM": return "koko";
+    case "PENYELARAS_TAHFIZ": return "tahfiz";
+    default: return "guru";
+  }
+}
+
+$("btnLogin").onclick = async () => {
+  try {
+    await signInWithPopup(auth, new GoogleAuthProvider());
+  } catch (e) {
+    toast("Gagal log masuk: " + e.message, false);
+  }
+};
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) {
+    $("loginCard").style.display = "block";
+    $("app").style.display = "none";
+    return;
+  }
+  const email = (user.email || "").toLowerCase();
+  let isAdmin = BOOTSTRAP_ADMINS.includes(email);
+  if (!isAdmin) {
+    try {
+      const snap = await getDocs(collection(db, "users"));
+      const me = snap.docs.find((d) => d.id.toLowerCase() === email);
+      isAdmin = Boolean(me && me.data().role === "admin" && me.data().active === true);
+    } catch (e) { /* diabaikan */ }
+  }
+  if (!isAdmin) {
+    $("loginCard").style.display = "block";
+    $("app").style.display = "none";
+    toast("Akaun " + email + " bukan pentadbir.", false);
+    return;
+  }
+  $("loginCard").style.display = "none";
+  $("app").style.display = "block";
+  await loadAll();
+});
+
+async function loadAll() {
+  try {
+    const [profSnap, privSnap, usersSnap] = await Promise.all([
+      getDocs(collection(db, "staffProfiles")),
+      getDocs(collection(db, "staffPrivate")),
+      getDocs(collection(db, "users"))
+    ]);
+
+    const privById = new Map();
+    privSnap.forEach((d) => privById.set(d.id, d.data()));
+
+    usersMap = new Map();
+    usersSnap.forEach((d) => usersMap.set(d.id.toLowerCase(), d.data()));
+
+    rows = profSnap.docs.map((d) => {
+      const p = d.data();
+      const priv = privById.get(d.id) || {};
+      return {
+        id: d.id,
+        bil: Number(p.bil || 999),
+        name: String(p.name || ""),
+        position: String(p.position || ""),
+        staffRole: String(p.role || "GURU"),
+        status: String(p.status || "Aktif"),
+        email: String(priv.email || "").toLowerCase()
+      };
+    }).sort((a, b) => a.bil - b.bil);
+
+    render();
+  } catch (e) {
+    toast("Gagal memuat data: " + e.message, false);
+  }
+}
+
+function render() {
+  const q = $("search").value.trim().toLowerCase();
+  const body = $("rows");
+  body.innerHTML = "";
+
+  const filtered = rows.filter((r) =>
+    !q || r.name.toLowerCase().includes(q) || r.email.includes(q)
+  );
+
+  let withAccess = 0;
+  let withoutEmail = 0;
+
+  filtered.forEach((r) => {
+    const u = r.email ? usersMap.get(r.email) : null;
+    if (u) withAccess++;
+    if (!r.email) withoutEmail++;
+
+    const tr = document.createElement("tr");
+
+    const td = (html) => {
+      const c = document.createElement("td");
+      c.innerHTML = html;
+      return c;
+    };
+
+    tr.appendChild(td(String(r.bil)));
+    tr.appendChild(td(r.name));
+    tr.appendChild(td(r.email || '<span class="muted">tiada email</span>'));
+    tr.appendChild(td('<span class="muted">' + r.staffRole + "</span>"));
+
+    // dropdown akses
+    const cRole = document.createElement("td");
+    const sel = document.createElement("select");
+    ["", "guru", "tahfiz", "hem", "koko", "admin"].forEach((v) => {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = v === "" ? "— tiada —" : v;
+      if (u && u.role === v) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.disabled = !r.email;
+    cRole.appendChild(sel);
+    tr.appendChild(cRole);
+
+    // aktif
+    const cAct = document.createElement("td");
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = Boolean(u && u.active);
+    chk.disabled = !r.email;
+    cAct.appendChild(chk);
+    tr.appendChild(cAct);
+
+    // butang
+    const cBtn = document.createElement("td");
+    const save = document.createElement("button");
+    save.textContent = "Simpan";
+    save.disabled = !r.email;
+    save.onclick = async () => {
+      if (!sel.value) { toast("Pilih peranan akses dahulu.", false); return; }
+      save.disabled = true;
+      try {
+        await setDoc(doc(db, "users", r.email), {
+          name: r.name.slice(0, 120),
+          role: sel.value,
+          active: chk.checked
+        });
+        usersMap.set(r.email, { name: r.name, role: sel.value, active: chk.checked });
+        toast("Akses " + r.email + " disimpan.");
+        render();
+      } catch (e) {
+        toast("Gagal simpan: " + e.message, false);
+        save.disabled = false;
+      }
+    };
+    cBtn.appendChild(save);
+
+    if (u) {
+      const del = document.createElement("button");
+      del.textContent = "Buang";
+      del.className = "danger";
+      del.style.marginLeft = "6px";
+      del.onclick = async () => {
+        if (!confirm("Buang akses untuk " + r.email + "?")) return;
+        try {
+          await deleteDoc(doc(db, "users", r.email));
+          usersMap.delete(r.email);
+          toast("Akses " + r.email + " dibuang.");
+          render();
+        } catch (e) {
+          toast("Gagal buang: " + e.message, false);
+        }
+      };
+      cBtn.appendChild(del);
+    }
+
+    tr.appendChild(cBtn);
+    body.appendChild(tr);
+  });
+
+  $("summary").textContent =
+    filtered.length + " staf dipaparkan · " + withAccess + " sudah ada akses · " +
+    withoutEmail + " tiada email";
+}
+
+$("search").oninput = render;
+$("btnReload").onclick = loadAll;
+
+$("btnBulk").onclick = async () => {
+  const targets = rows.filter((r) => r.email && !usersMap.has(r.email));
+  if (targets.length === 0) { toast("Semua staf sudah ada akses."); return; }
+  if (!confirm("Cipta akses untuk " + targets.length + " staf? Peranan diambil dari jawatan profil.")) return;
+
+  $("btnBulk").disabled = true;
+  let ok = 0, fail = 0;
+  for (const r of targets) {
+    try {
+      const role = toAccessRole(r.staffRole);
+      await setDoc(doc(db, "users", r.email), {
+        name: r.name.slice(0, 120),
+        role,
+        active: r.status === "Aktif"
+      });
+      usersMap.set(r.email, { name: r.name, role, active: r.status === "Aktif" });
+      ok++;
+    } catch (e) {
+      fail++;
+    }
+  }
+  $("btnBulk").disabled = false;
+  toast(ok + " akses dicipta" + (fail ? ", " + fail + " gagal" : "") + ".", fail === 0);
+  render();
+};
+</script>
+</body>
+</html>
